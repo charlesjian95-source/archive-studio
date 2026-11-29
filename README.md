@@ -1,6 +1,6 @@
 # Archive Studio 檔案工具
 
-Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次處理 ZIP／RAR／TAR、批次轉換照片，以及將多張照片合併成一份 PDF。繁體中文介面，所有檔案在本機處理。
+Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次處理 ZIP／RAR／TAR、轉換照片或合併成 PDF，也可以將 MPG／MPEG 轉成 MP4。繁體中文介面，檔案均在本機處理。
 
 [下載 Windows 可攜版](https://github.com/charlesjian95-source/archive-studio/releases/latest) · [原始碼](https://github.com/charlesjian95-source/archive-studio)
 
@@ -11,6 +11,15 @@ Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次處理 ZIP／
 3. 要從開始功能表或檔案右鍵開啟，在新版視窗點「Windows 整合」一次，就會建立或更新捷徑。
 
 從原始碼下載的專案請依下方「從原始碼執行與打包」操作。本機最新建置路徑記錄在 `dist\latest.json`。
+
+## 1.7 MPG／MPEG 轉 MP4
+
+1. 開啟「影片轉檔」，拖入或選取一部以上的 .mpg 或 .mpeg 影片。
+2. 選擇儲存位置與速度／大小設定，再按「轉成 MP4」。
+3. 完成後可以開啟輸出位置，或在「查看結果」查看各部影片的輸出和失敗原因。
+
+轉成 H.264 視訊及 AAC 音訊，原檔保留，遇到同名 MP4 會自動編號。無聲影片也可以轉換。
+影片轉檔使用獨立安裝或下載的 FFmpeg。程式會自動偵測已加入 PATH 的 FFmpeg。若尚未安裝，可按「取得 FFmpeg」，從官方下載頁選 Windows 的 Gyan Essentials ZIP，解壓後按「選擇 FFmpeg」，選取 bin 資料夾內的 ffmpeg.exe。ffprobe.exe 要留在同一資料夾。此設定只要做一次。
 
 ## 1.6 照片合併成 PDF
 
@@ -153,6 +162,7 @@ py -3.10 -m venv .venv
 .\.venv\Scripts\python.exe test_archive_inspector_ui.py
 .\.venv\Scripts\python.exe rar_ui_regression.py
 .\.venv\Scripts\python.exe photo_ui_regression.py
+.\.venv\Scripts\python.exe -m unittest -v test_video_engine
 ```
 
 打包 Windows 可攜版：

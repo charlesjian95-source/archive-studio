@@ -7,6 +7,7 @@ import time
 import archive_engine as engine
 from PIL import Image, ImageDraw
 import photo_engine
+import video_engine
 
 base = Path(__file__).parent
 manifest = json.loads((base / "dist" / "latest.json").read_text(encoding="utf-8"))
@@ -106,3 +107,29 @@ for mode, flags in (("extract", ["--extract"]), ("convert", ["--convert"])):
         output = engine.extract(output, folder / "batch-converted-check").path
     assert (output / source.name / "作業.txt").read_bytes() == (source / "作業.txt").read_bytes()
     print("Packaged EXE: mixed RAR/ZIP batch", mode, "continued past a corrupt archive")
+
+video_tools = video_engine.find_tools()
+if video_tools:
+    ffmpeg, ffprobe = video_tools
+    sample = folder / "中文 有聲影片.mpg"
+    subprocess.run([
+        ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=1",
+        "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg2video", "-c:a", "mp2",
+        "-f", "mpeg", sample,
+    ], check=True, capture_output=True, timeout=20)
+    report = folder / "video-to-mp4.json"
+    completed = subprocess.run(
+        [exe, "--diagnostic", str(report), "--diagnostic-run", "--", str(sample)],
+        timeout=35, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    assert completed.returncode == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["mode"] == "video" and data["files"] == 1 and not data["failures"], data
+    result = Path(data["batch_items"][0]["output"])
+    assert result.suffix == ".mp4"
+    streams = json.loads(subprocess.check_output(
+        [ffprobe, "-v", "error", "-show_entries", "stream=codec_name", "-of", "json", result],
+        timeout=15,
+    ))
+    assert [stream["codec_name"] for stream in streams["streams"]] == ["h264", "aac"], streams
+    print("Packaged EXE: MPG with audio -> H.264/AAC MP4")

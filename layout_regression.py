@@ -14,6 +14,8 @@ base = Path(__file__).parent / ".test-runs" / ("layout-" + uuid.uuid4().hex[:8])
 base.mkdir(parents=True)
 source = base / "中文路徑 含空白 & data.txt"
 source.write_text("test", encoding="utf-8")
+movie = base / "中文影片.mpg"
+movie.touch()
 reports = []
 
 
@@ -26,6 +28,10 @@ def check(root, app, label):
                 app.remove_button, app.integration_button, app.format_note, app.drop_hint]
     if app.mode in ("extract", "convert"):
         controls.append(app.inspect_button)
+    elif app.mode == "video":
+        controls.append(app.ffmpeg_button)
+        if app.video_tools is None:
+            controls.append(app.download_ffmpeg)
     for widget in controls:
         if app.compact and widget in (app.format_note, app.drop_hint):
             continue
@@ -40,7 +46,8 @@ def check(root, app, label):
         if isinstance(widget, tk.Label) or widget in app.nav.values():
             assert widget.winfo_width() >= widget.winfo_reqwidth(), (
                 label, widget.cget("text"), widget.winfo_width(), widget.winfo_reqwidth())
-    buttons = [app.add_button, app.folder_button, app.inspect_button, app.remove_button, app.clear_button]
+    buttons = [app.add_button, app.folder_button, app.inspect_button, app.ffmpeg_button,
+               app.download_ffmpeg, app.remove_button, app.clear_button]
     visible = [w for w in buttons if w.winfo_ismapped()]
     rectangles = [(w.winfo_rootx(), w.winfo_rootx()+w.winfo_width()) for w in visible]
     for i, a in enumerate(rectangles):
@@ -72,6 +79,14 @@ for scale in (1.0, 1.5, 2.0):
         app.add_paths([str(source)])
         check(root, app, "%s-%s" % (scale, mode))
         assert len(app.tree.get_children()) == 1
+    app.video_tools = None
+    app.switch_mode("video")
+    app.add_paths([str(movie)])
+    root.state("normal")
+    root.geometry("%dx%d" % minimum)
+    check(root, app, "%s-video-without-ffmpeg" % scale)
+    assert app.start_button.instate(("disabled",))
+    assert app.format_combo.get() == "MP4"
     app.close()
 
 # Missing paths must never disappear silently.

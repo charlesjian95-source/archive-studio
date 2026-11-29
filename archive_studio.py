@@ -10,12 +10,14 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
+import webbrowser
 
 from app_version import VERSION
 from archive_batch import BatchResult, run_batch
 import archive_engine as engine
 from photo_panel import PhotoPanel
 import photo_engine as photos
+import video_engine as video
 from visual_theme import ACCENT, BG, DANGER, EMPTY_INK, INK, MUTED, NAV, ROW_ALT, SUCCESS, Card, Visuals
 
 APP_NAME = "Archive Studio 檔案工具"
@@ -24,6 +26,7 @@ MODES = {
     "extract": ("解壓縮", "選擇壓縮包，將內容完整展開到新的資料夾。", "開始解壓縮"),
     "convert": ("轉換格式", "保留壓縮包內的檔案結構，轉成另一種壓縮格式。", "開始轉換"),
     "photos": ("照片轉檔", "批次轉換、縮小照片，先預覽再輸出。", "開始照片轉檔"),
+    "video": ("影片轉檔", "將 MPG 或 MPEG 影片轉成 MP4。", "轉成 MP4"),
 }
 
 
@@ -112,6 +115,8 @@ class ArchiveApp:
         self.batch_name = tk.StringVar(value="各自使用來源檔名")
         self.output = tk.StringVar(value=str(Path.home() / "Downloads" / "Archive Studio"))
         self.format = tk.StringVar(value="ZIP")
+        self.video_format = tk.StringVar(value="MP4")
+        self.video_tools = video.find_tools()
         self.level = tk.StringVar(value="標準 · 速度與大小平衡")
         root.title(APP_NAME + "  " + VERSION)
         root.configure(bg=BG)
@@ -179,7 +184,7 @@ class ArchiveApp:
         self.integration_button.grid(row=0, column=3, rowspan=2, sticky="e",padx=(p(12),0))
         self.local_badge = self.label(header, "●  本機處理", 12, ACCENT)
         self.local_badge.grid(row=0,column=2,rowspan=2,sticky="e")
-        self.header_subtitle = self.label(header, "壓縮、解壓縮與照片轉檔", 12, MUTED)
+        self.header_subtitle = self.label(header, "壓縮、解壓縮與影音轉檔", 12, MUTED)
         self.header_subtitle.grid(
             row=1, column=1, sticky="w", pady=(p(2), 0))
         nav_card = Card(body,p,color=NAV,outline=NAV,radius=14,inset=4)
@@ -187,12 +192,13 @@ class ArchiveApp:
         navrow = nav_card.content
         self.nav = {}
         for index, (key, text) in enumerate((("compress", "壓縮檔案"), ("extract", "解壓縮"),
-                                           ("convert", "壓縮包互轉"), ("photos", "照片轉檔"))):
+                                           ("convert", "壓縮包互轉"), ("photos", "照片轉檔"),
+                                           ("video", "影片轉檔"))):
             navrow.grid_columnconfigure(index, weight=1, uniform="tabs")
             button = ttk.Button(navrow, text=text, style="Mode.TButton", image=self.visuals.icon(key,19),compound="left",
                                 command=lambda k=key: self.switch_mode(k))
             button.grid(row=0, column=index, sticky="ew",
-                        padx=(0 if index == 0 else p(4), 0 if index == 3 else p(4)))
+                        padx=(0 if index == 0 else p(4), 0 if index == len(MODES) - 1 else p(4)))
             self.nav[key] = button
         files_card = Card(body,p)
         files_card.grid(row=2, column=0, sticky="nsew", pady=(0, p(12)))
@@ -211,6 +217,9 @@ class ArchiveApp:
         self.add_button = ttk.Button(bar, text="加入檔案", style="Secondary.TButton",image=self.visuals.icon("add",16),compound="left",command=self.choose_files)
         self.add_button.pack(side="left")
         self.inspect_button = ttk.Button(bar, text="查看內容", command=self.inspect_selected)
+        self.ffmpeg_button = ttk.Button(bar, text="選擇 FFmpeg", command=self.choose_video_tools)
+        self.download_ffmpeg = ttk.Button(bar, text="取得 FFmpeg", style="Quiet.TButton",
+                                           command=lambda: webbrowser.open(video.DOWNLOAD_PAGE))
         self.folder_button = ttk.Button(bar, text="加入資料夾",image=self.visuals.icon("folder",16,MUTED),compound="left",command=self.choose_folder)
         self.folder_button.pack(side="left", padx=(p(8), 0))
         self.remove_button = ttk.Button(bar, text="移出清單", style="Quiet.TButton",command=self.remove_selected)
@@ -264,7 +273,8 @@ class ArchiveApp:
                                         values=list(engine.FORMATS), state="readonly", width=9, font=self.font())
         self.format_combo.grid(row=1, column=1, sticky="ew", padx=(0, p(12)))
         self.format_combo.bind("<<ComboboxSelected>>", lambda e: self.refresh_format())
-        self.label(row, "壓縮程度", 12, MUTED).grid(row=0, column=2, sticky="w", pady=(0, p(4)))
+        self.level_label = self.label(row, "壓縮程度", 12, MUTED)
+        self.level_label.grid(row=0, column=2, sticky="w", pady=(0, p(4)))
         self.level_combo = ttk.Combobox(row, textvariable=self.level, state="readonly", width=23, font=self.font(),
                                        values=("快速 · 優先節省時間", "標準 · 速度與大小平衡",
                                                "最小 · 花較多時間壓縮"))
@@ -345,24 +355,33 @@ class ArchiveApp:
         self.photo_panel.frame.grid_remove()
         self.archive_files.grid()
         self.archive_settings.grid()
-        self.add_button.configure(text="加入檔案" if mode == "compress" else "加入壓縮包")
+        self.add_button.configure(text={"compress": "加入檔案", "video": "加入影片"}.get(mode, "加入壓縮包"))
         self.empty_state.configure(image=self.visuals.icon("folder" if mode == "compress" else mode, 38, EMPTY_INK))
+        self.ffmpeg_button.pack_forget()
+        self.download_ffmpeg.pack_forget()
         if mode == "compress":
             self.inspect_button.pack_forget()
             self.folder_button.pack(side="left", padx=(self.px(8), 0))
             self.drop_hint.configure(text="將檔案或資料夾拖到這裡，或使用上方按鈕加入。")
+        elif mode == "video":
+            self.folder_button.pack_forget()
+            self.inspect_button.pack_forget()
+            self.ffmpeg_button.pack(side="left", padx=(self.px(8), 0))
+            self.drop_hint.configure(text="可一次加入多部 MPG 或 MPEG 影片。")
         else:
             self.folder_button.pack_forget()
             self.inspect_button.pack(side="left", padx=(self.px(8), 0))
             self.drop_hint.configure(text="可一次加入多個 ZIP、RAR 或 TAR 壓縮包。")
-        self.files_title.configure(text="待壓縮的檔案與資料夾" if mode == "compress" else
+        self.files_title.configure(text="要轉成 MP4 的影片" if mode == "video" else
+                                  "待壓縮的檔案與資料夾" if mode == "compress" else
                                   "要解壓縮的壓縮包" if mode == "extract" else "要轉換的壓縮包")
         self.refresh_tree()
         self.refresh_format()
         if self.selections[mode]:
             self.suggest_name()
         self.status.configure(text="準備就緒", fg=INK)
-        self.detail.configure(text="原始檔保留；同名輸出自動編號。" if mode == "compress" else
+        self.detail.configure(text="轉檔在本機完成，保留原始影片。" if mode == "video" else
+                              "原始檔保留；同名輸出自動編號。" if mode == "compress" else
                               "可讀 ZIP、RAR、TAR；RAR 可解壓或轉成 ZIP／TAR。")
         if isinstance(self.last_result, BatchResult):
             self.show_batch_summary(self.last_result)
@@ -381,13 +400,25 @@ class ArchiveApp:
         if self.mode == "photos":
             return
         extracting = self.mode == "extract"
+        video_mode = self.mode == "video"
         batch = self.mode in ("extract", "convert") and len(self.selections[self.mode]) > 1
-        self.name_entry.configure(textvariable=self.batch_name if batch else self.name,
-                                  state="disabled" if extracting or batch or self.busy else "normal")
-        self.format_combo.configure(state="disabled" if extracting or self.busy else "readonly")
+        self.name_entry.configure(textvariable=self.batch_name if batch or video_mode else self.name,
+                                  state="disabled" if extracting or batch or video_mode or self.busy else "normal")
+        self.format_combo.configure(textvariable=self.video_format if video_mode else self.format,
+                                    state="disabled" if extracting or video_mode or self.busy else "readonly")
         self.level_combo.configure(state="disabled" if extracting or self.busy or
-                                   self.format.get() == "TAR" else "readonly")
-        self.name_label.configure(text="輸出名稱" if extracting or batch else "壓縮包名稱")
+                                   (not video_mode and self.format.get() == "TAR") else "readonly")
+        self.name_label.configure(text="輸出名稱" if extracting or batch or video_mode else "壓縮包名稱")
+        self.level_label.configure(text="輸出偏好" if video_mode else "壓縮程度")
+        if video_mode:
+            ready = self.video_tools is not None
+            if not ready:
+                self.download_ffmpeg.pack(side="left", padx=(self.px(4), 0))
+            else:
+                self.download_ffmpeg.pack_forget()
+            self.format_note.configure(text="預設保留畫面尺寸，以 H.264／AAC 輸出。" if ready else
+                                       "首次使用請取得 FFmpeg，解壓後選擇 bin 資料夾內的 ffmpeg.exe。")
+            return
         text = ("每個壓縮包都會解壓到獨立資料夾。" if extracting else
                 "每個壓縮包依原名轉換，同名輸出會自動加上編號。" if batch else
                 "TAR 只打包，不縮小檔案；需要壓縮請選 ZIP 或 TAR.GZ。"
@@ -404,7 +435,8 @@ class ArchiveApp:
         path = Path(paths[0])
         self.name.set(engine.archive_stem(path) if self.mode != "compress" else path.stem)
         if not self.output_chosen:
-            self.output.set(str(path.parent / "壓縮結果"))
+            folder_name = "影片轉檔結果" if self.mode == "video" else "壓縮結果"
+            self.output.set(str(path.parent / folder_name))
 
     def add_paths(self, paths):
         if self.busy:
@@ -417,6 +449,9 @@ class ArchiveApp:
             path = Path(value)
             if not path.exists():
                 messagebox.showerror("找不到檔案", str(path), parent=self.root)
+                return
+            if self.mode == "video" and (not path.is_file() or path.suffix.lower() not in video.EXTENSIONS):
+                messagebox.showinfo("請選擇影片", "影片轉檔接受 MPG 或 MPEG 檔案。", parent=self.root)
                 return
             if self.mode != "compress" and not path.is_file():
                 messagebox.showinfo("請選擇壓縮包", "解壓縮與轉換格式需要壓縮包檔案。", parent=self.root)
@@ -443,7 +478,8 @@ class ArchiveApp:
         if paths:
             self.empty_state.place_forget()
         else:
-            self.empty_state.configure(text="把檔案或資料夾拖到這裡\n或點選上方按鈕加入"
+            self.empty_state.configure(text="把 MPG 或 MPEG 拖到這裡\n或點選「加入影片」" if self.mode == "video" else
+                                       "把檔案或資料夾拖到這裡\n或點選上方按鈕加入"
                                        if self.mode == "compress" else
                                        "把壓縮包拖到這裡\n或點選「加入壓縮包」")
             self.empty_state.place(relx=0.5, rely=0.55, anchor="center")
@@ -468,11 +504,25 @@ class ArchiveApp:
         types = [("壓縮包（ZIP／RAR／TAR）", engine.ARCHIVE_FILTER), ("所有檔案", "*.*")]
         if self.mode == "compress":
             paths = filedialog.askopenfilenames(parent=self.root, title="加入要壓縮的檔案", initialdir=self.last_input_dir, filetypes=[("所有檔案", "*")])
+        elif self.mode == "video":
+            paths = filedialog.askopenfilenames(parent=self.root, title="加入 MPEG 影片",
+                                              initialdir=self.last_input_dir, filetypes=[("MPEG", "*.mpg *.mpeg")])
         else:
             paths = filedialog.askopenfilenames(parent=self.root, title="加入壓縮包",
                                                initialdir=self.last_input_dir, filetypes=types)
         if paths:
             self.add_paths(paths)
+
+    def choose_video_tools(self):
+        selected = filedialog.askopenfilename(parent=self.root, title="選擇 FFmpeg 的 ffmpeg.exe",
+                                              filetypes=[("FFmpeg", "ffmpeg.exe")])
+        if selected:
+            try:
+                self.video_tools = video.save_tools(selected)
+            except (engine.ArchiveError, OSError) as exc:
+                messagebox.showerror("無法設定 FFmpeg", str(exc), parent=self.root)
+            self.refresh_format()
+            self.update_start_state()
 
     def choose_folder(self):
         if self.mode == "photos":
@@ -518,7 +568,8 @@ class ArchiveApp:
     def set_busy(self, value):
         self.busy = value
         for button in (self.add_button, self.folder_button, self.remove_button,
-                       self.clear_button, self.browse_button, self.start_button, self.integration_button):
+                       self.clear_button, self.browse_button, self.start_button, self.integration_button,
+                       self.ffmpeg_button, self.download_ffmpeg):
             button.configure(state="disabled" if value else "normal")
         for button in self.nav.values():
             button.configure(state="disabled" if value else "normal")
@@ -554,6 +605,8 @@ class ArchiveApp:
         if self.mode == "photos":
             available = bool(self.photo_panel.sources) and not self.photo_panel.loading
             self.photo_panel.update_action()
+        elif self.mode == "video":
+            available = available and self.video_tools is not None
         self.start_button.configure(state="normal" if available and not self.busy else "disabled")
 
     def start(self, password=None):
@@ -571,7 +624,11 @@ class ArchiveApp:
             return
         mode, output, name, fmt = self.mode, self.output.get(), self.name.get(), self.format.get()
         batch = mode in ("extract", "convert") and len(paths) > 1
-        if mode != "extract":
+        if mode == "video":
+            tools = self.video_tools
+            if tools is None:
+                return
+        elif mode != "extract":
             try:
                 engine.archive_name("batch" if batch else name, fmt)
             except engine.ArchiveError as exc:
@@ -603,7 +660,12 @@ class ArchiveApp:
 
         def worker():
             try:
-                if batch:
+                if mode == "video":
+                    quality = {1: "fast", 6: "standard", 9: "small"}[level]
+                    result = video.convert_videos(paths, output, tools, quality,
+                                                  progress=lambda item: self.events.put(("batch_progress", item)),
+                                                  cancel=self.cancel)
+                elif batch:
                     result = run_batch(paths, output, mode, fmt, level,
                                        progress=lambda item: self.events.put(("batch_progress", item)),
                                        request_password=request_password, cancel=self.cancel)
@@ -643,7 +705,10 @@ class ArchiveApp:
                 fraction = data.fraction
                 title = "處理中 %d / %d · %s" % (data.index, data.count, self.short_label(data.source.name))
                 detail = self.short_label(data.current) + (" · " if data.current else "")
-                detail += readable_size(data.done) + " / " + readable_size(data.total) if data.total else ""
+                if self.mode == "video":
+                    detail = "MP4 · H.264／AAC"
+                elif data.total:
+                    detail += readable_size(data.done) + " / " + readable_size(data.total)
             else:
                 fraction, current, done, total = data
                 title = "正在處理：" + self.short_label(current)
@@ -720,7 +785,7 @@ class ArchiveApp:
         if not result.cancelled:
             self.progress["value"] = 100
         self.percent.configure(text="已取消" if result.cancelled else "100%")
-        self.detail.configure(text="使用「查看結果」檢查每個壓縮包的輸出位置或失敗原因。")
+        self.detail.configure(text="使用「查看結果」檢查每個項目的輸出位置或失敗原因。")
 
     def update_result_buttons(self):
         result = self.last_result
@@ -740,7 +805,7 @@ class ArchiveApp:
             self.photo_panel.show_results()
         elif isinstance(self.last_result, BatchResult):
             from archive_batch_view import show_batch_results
-            show_batch_results(self, self.last_result)
+            show_batch_results(self, self.last_result, source_label="影片" if self.mode == "video" else "壓縮包")
 
     def cancel_work(self):
         self.cancel.set()
@@ -777,6 +842,7 @@ def parse_launch(arguments=None):
     group.add_argument("--extract", action="store_true")
     group.add_argument("--convert", action="store_true")
     group.add_argument("--photos", action="store_true")
+    group.add_argument("--video", action="store_true")
     parser.add_argument("--register-shell", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--diagnostic", metavar="REPORT")
@@ -784,13 +850,15 @@ def parse_launch(arguments=None):
     parser.add_argument("--diagnostic-pdf", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(arguments)
-    mode = "photos" if args.photos else "convert" if args.convert else "extract" if args.extract else "compress"
-    if not any((args.compress, args.extract, args.convert, args.photos)) and args.paths:
+    mode = next((name for name in MODES if getattr(args, name)), "compress")
+    if not any(getattr(args, name) for name in MODES) and args.paths:
         paths = [Path(value) for value in args.paths]
         if all(path.is_file() and path.suffix.lower() in photos.EXTENSIONS for path in paths):
             mode = "photos"
         elif all(path.is_file() and path.name.lower().endswith(engine.READ_SUFFIXES) for path in paths):
             mode = "extract"
+        elif all(path.is_file() and path.suffix.lower() in video.EXTENSIONS for path in paths):
+            mode = "video"
     if args.diagnostic_pdf and not (args.diagnostic and args.diagnostic_run and mode == "photos"):
         parser.error("--diagnostic-pdf requires a photo run with --diagnostic and --diagnostic-run")
     return args, (mode, args.paths)

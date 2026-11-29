@@ -13,10 +13,10 @@ STATUSES = {
 }
 
 
-def show_batch_results(app, result):
+def show_batch_results(app, result, source_label="壓縮包"):
     p = app.px
     dialog = tk.Toplevel(app.root)
-    dialog.title("壓縮包處理結果")
+    dialog.title(source_label + "處理結果")
     width = min(p(820), dialog.winfo_screenwidth() - p(48))
     height = min(p(490), dialog.winfo_screenheight() - p(72))
     dialog.geometry("%dx%d" % (width, height))
@@ -25,14 +25,14 @@ def show_batch_results(app, result):
     dialog.transient(app.root)
     dialog.bind("<Escape>", lambda event: dialog.destroy())
 
-    summary = "完成 %d　失敗 %d　跳過 %d　共 %d 個壓縮包" % (
-        result.completed, result.failures, result.skipped, len(result.items))
+    summary = "完成 %d　失敗 %d　跳過 %d　共 %d 個%s" % (
+        result.completed, result.failures, result.skipped, len(result.items), source_label)
     app.label(dialog, summary, 13, INK, True).pack(anchor="w", padx=p(16), pady=(p(14), p(8)))
     body = tk.Frame(dialog, bg=BG)
     body.pack(fill="both", expand=True, padx=p(16))
     table = ttk.Treeview(body, columns=("source", "status", "detail"),
                          show="headings", selectmode="browse")
-    for key, heading, size in (("source", "壓縮包", 210), ("status", "結果", 84),
+    for key, heading, size in (("source", source_label, 210), ("status", "結果", 84),
                                ("detail", "輸出位置或原因", 405)):
         table.heading(key, text=heading, anchor="w")
         table.column(key, width=p(size), minwidth=p(70), stretch=key != "status")

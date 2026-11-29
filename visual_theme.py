@@ -84,6 +84,9 @@ class Visuals:
             draw.rounded_rectangle(box((3,4,21,20)), radius=round(3*u), outline=color, width=line)
             draw.ellipse(box((6,7,10,11)), fill=color)
             draw.line(box((4,17,10,12,14,16,17,13,21,17)), fill=color, width=line, joint="curve")
+        elif name == "video":
+            draw.rounded_rectangle(box((3,5,21,19)), radius=round(3*u), outline=color, width=line)
+            draw.polygon([box((10,8)), box((16,12)), box((10,16))], fill=color)
         elif name == "folder":
             draw.line(box((3,8,3,5,10,5,13,8,21,8,21,20,3,20,3,8,21,8)), fill=color, width=line, joint="curve")
         elif name == "add":
