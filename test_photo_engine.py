@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+import random
 import threading
 import time
 import unittest
@@ -179,8 +180,73 @@ class PhotoTests(unittest.TestCase):
         preview.before.close()
         preview.after.close()
 
+    def test_target_size_reduces_encoded_quality_and_matches_preview(self):
+        source = self.base / "detail.png"
+        dimensions = (240, 120)
+        pixels = random.Random(2395).randbytes(dimensions[0] * dimensions[1] * 3)
+        with Image.frombytes("RGB", dimensions, pixels) as image:
+            image.save(source)
+        sources = photos.discover([source]).sources
+        for format_name in photos.LOSSY_FORMATS.intersection(photos.available_formats()):
+            with self.subTest(format=format_name):
+                low = self.convert([source], format=format_name, quality=1).output_bytes
+                high = self.convert([source], format=format_name, quality=100).output_bytes
+                target_kb = (low + high) // 2048
+                self.assertLess(low, target_kb * 1024)
+                self.assertGreater(high, target_kb * 1024)
+                options = photos.Options(format=format_name, target_kb=target_kb)
+                preview = photos.preview(source, options)
+                result = photos.convert_batch(sources, self.output, options)
+                try:
+                    self.assertEqual(result.files, 1, result.items)
+                    self.assertEqual(result.above_target, 0)
+                    self.assertEqual(preview.output_bytes, result.output_bytes)
+                    self.assertLessEqual(result.output_bytes, options.target_bytes)
+                    self.assertGreater(result.output_bytes, low)
+                    with Image.open(result.items[0].output) as image:
+                        image.load()
+                        self.assertEqual(image.size, dimensions)
+                finally:
+                    preview.before.close()
+                    preview.after.close()
+
+    def test_unreachable_target_is_reported_with_metadata_and_dimensions_preserved(self):
+        source = self.base / "description.jpg"
+        description = "Sample photo metadata." * 120
+        exif = Image.Exif()
+        exif[270] = description
+        with Image.new("RGB", (240, 120), "pink") as image:
+            image.save(source, exif=exif)
+        result = self.convert([source], keep_metadata=True, target_kb=1)
+        self.assertEqual(result.files, 1)
+        self.assertEqual(result.above_target, 1)
+        self.assertTrue(result.items[0].exceeded_target)
+        self.assertGreater(result.output_bytes, 1024)
+        with Image.open(result.items[0].output) as image:
+            self.assertEqual(image.size, (240, 120))
+            self.assertEqual(image.getexif()[270], description)
+
+    def test_cancelled_target_search_preserves_the_source_and_commits_no_output(self):
+        cancel = threading.Event()
+        save = Image.Image.save
+        original = self.source.read_bytes()
+
+        def save_and_cancel(image, *args, **kwargs):
+            save(image, *args, **kwargs)
+            cancel.set()
+
+        with patch.object(Image.Image, "save", save_and_cancel):
+            result = photos.convert_batch(photos.discover([self.source]).sources, self.output,
+                                          photos.Options(target_kb=1), cancel=cancel)
+        self.assertTrue(result.cancelled)
+        self.assertEqual(result.files, 0)
+        self.assertIsNone(result.items[0].output)
+        self.assertEqual(list(result.path.iterdir()), [])
+        self.assertEqual(self.source.read_bytes(), original)
+
     def test_invalid_options_fail_before_creating_output(self):
-        for options in (photos.Options("INVALID"), photos.Options(quality=101), photos.Options(max_edge=-1)):
+        for options in (photos.Options("INVALID"), photos.Options(quality=101), photos.Options(max_edge=-1),
+                        photos.Options("PNG", target_kb=100), photos.Options(target_kb=102_401)):
             with self.assertRaises(ArchiveError):
                 photos.convert_batch(photos.discover([self.source]).sources, self.output, options)
         self.assertFalse(self.output.exists())

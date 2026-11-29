@@ -9,6 +9,8 @@ import sys
 import zipfile
 import hashlib
 from PIL import Image, ImageDraw
+from app_version import VERSION
+from visual_theme import ACCENT, ACCENT_MARK
 
 BASE = Path(__file__).resolve().parent
 
@@ -16,9 +18,9 @@ BASE = Path(__file__).resolve().parent
 def icon_file(path):
     image = Image.new("RGBA", (256,256))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((3,3,253,253), radius=62, fill="#4f46e5")
+    draw.rounded_rectangle((3,3,253,253), radius=62, fill=ACCENT)
     draw.rounded_rectangle((64,47,192,216), radius=20, outline="white", width=15)
-    draw.line((128,49,128,160), fill="#c7d2fe", width=14)
+    draw.line((128,49,128,160), fill=ACCENT_MARK, width=14)
     for y in (73,105,137):
         draw.line((111,y,145,y),fill="white",width=10)
     draw.rounded_rectangle((109,161,147,194),radius=9,fill="white")
@@ -78,7 +80,7 @@ def main():
     shutil.copytree(BASE / "vendor" / "unrar", licenses / "UnRAR",
                     ignore=shutil.ignore_patterns("*.exe"))
     (app / "BUILD-INFO.txt").write_text(
-        "Archive Studio 1.4.0\nBuilt: " + stamp +
+        f"Archive Studio {VERSION}\nBuilt: " + stamp +
         "\nPython: " + sys.version + "\nPyInstaller: " +
         importlib.metadata.version("pyinstaller") + "\nPillow: " +
         importlib.metadata.version("Pillow") + "\npi-heif: " +
@@ -94,13 +96,13 @@ def main():
         "PyCryptodome: https://github.com/Legrandin/pycryptodome\n"
         "UnRAR: https://www.rarlab.com/rar_add.htm (see UnRAR/provenance.json)\n", encoding="utf-8")
     (app / "加入右鍵選單.cmd").write_text('@echo off\r\n"%~dp0ArchiveStudio.exe" --register-shell\r\n', encoding="ascii")
-    zip_path = dist / "ArchiveStudio-1.4.0-Windows-x64.zip"
+    zip_path = dist / f"ArchiveStudio-{VERSION}-Windows-x64.zip"
     with zipfile.ZipFile(zip_path, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for item in sorted(app.rglob("*")):
             if item.is_file():
                 archive.write(item, item.relative_to(dist))
     (BASE / "dist" / "latest.json").write_text(json.dumps({
-        "version": "1.4.0", "app": str(app), "exe": str(app / "ArchiveStudio.exe"),
+        "version": VERSION, "app": str(app), "exe": str(app / "ArchiveStudio.exe"),
         "zip": str(zip_path), "built": stamp}, indent=2), encoding="utf-8")
     print("APP:", app / "ArchiveStudio.exe")
     print("PORTABLE ZIP:", zip_path)

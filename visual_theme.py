@@ -3,14 +3,25 @@ import tkinter as tk
 from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
 
-BG = "#f2f5fa"
-INK = "#182338"
-MUTED = "#67768c"
-ACCENT = "#4f46e5"
-LINE = "#e2e8f0"
-SOFT = "#eef0ff"
-NAV = "#e8edf5"
-STAGE = "#f5f7fb"
+BG = "#eef4f2"
+INK = "#152b2a"
+MUTED = "#4e645f"
+ACCENT = "#086b60"
+ACCENT_DARK = "#05554c"
+ACCENT_MARK = "#a9e6d9"
+LINE = "#cbdcd6"
+SOFT = "#dcefe9"
+NAV = "#deebe6"
+STAGE = "#edf5f2"
+FIELD = "#f7faf9"
+ROW_ALT = "#f5f9f7"
+CHECKER = "#dce9e5"
+EMPTY_INK = "#78948c"
+DISABLED = "#61736e"
+DISABLED_BG = "#e5eeeb"
+SUCCESS = "#17643e"
+WARNING = "#854600"
+DANGER = "#a03345"
 
 
 class Card(tk.Frame):
@@ -53,7 +64,7 @@ class Visuals:
         if name == "brand":
             draw.rounded_rectangle(box((0,0,24,24)), radius=round(6*u), fill=ACCENT)
             draw.rounded_rectangle(box((6,5,18,20)), radius=round(2*u), outline="white", width=line)
-            draw.line(box((12,5,12,15)), fill="#c7d2fe", width=line)
+            draw.line(box((12,5,12,15)), fill=ACCENT_MARK, width=line)
             for y in (7,10,13):
                 draw.line(box((10.5,y,13.5,y)), fill="white", width=max(1,round(u)))
             draw.rounded_rectangle(box((10,15,14,18)), radius=round(u), fill="white")
@@ -97,73 +108,76 @@ class Visuals:
         style.theme_use("clam")
         style.configure(".", font=app.font(), background=BG, foreground=INK)
         style.configure("TCheckbutton", background="white", foreground=MUTED, padding=0)
-        style.map("TCheckbutton", background=[("active","white")], foreground=[("disabled","#9aa5b5")])
+        style.map("TCheckbutton", background=[("active","white")], foreground=[("disabled",DISABLED)])
         style.configure("TRadiobutton", background="white", foreground=MUTED, padding=(p(2),p(3)))
         style.map("TRadiobutton", background=[("active","white")], foreground=[("selected",ACCENT)])
 
-        def skin(name, fill, hover, text, outline=None, padding=(12,8), disabled="#edf0f5"):
+        def skin(name, fill, hover, text, outline=None, padding=(12,8), disabled=DISABLED_BG):
             states = []
+            focus_outline = INK if fill == ACCENT else ACCENT
             for variant, color, edge in (("normal",fill,outline),("hover",hover,outline),
                                          ("pressed",hover,outline),("disabled",disabled,None),
-                                         ("focus",fill,ACCENT)):
+                                         ("focus",fill,focus_outline)):
                 side = p(42)
                 im = Image.new("RGBA", (side*3,side*3))
                 d = ImageDraw.Draw(im)
                 d.rounded_rectangle((1,1,side*3-2,side*3-2), radius=p(7)*3, fill=color,
-                                    outline=edge, width=3 if edge else 1)
+                                    outline=edge, width=p(2)*3 if variant == "focus" else 3)
                 im = im.resize((side,side),Image.Resampling.LANCZOS)
                 photo = ImageTk.PhotoImage(im,master=self.root)
                 self.images[(name,variant)] = photo
                 states.append(photo)
             element = "Studio."+name
             style.element_create(element,"image",states[0],("disabled",states[3]),
-                ("pressed",states[2]),("active",states[1]),("focus",states[4]),border=p(7),padding=0,width=0,height=0,sticky="nsew")
+                ("pressed",states[2]),("focus",states[4]),("active",states[1]),border=p(7),padding=0,width=0,height=0,sticky="nsew")
             style.layout(name,[(element,{"sticky":"nsew","children":[("Button.padding",{
                 "sticky":"nsew","children":[("Button.label",{"sticky":"nsew"})]})]})])
             style.configure(name,font=app.font(13),foreground=text,padding=(p(padding[0]),p(padding[1])),
                             background="white",borderwidth=0,anchor="center")
-            style.map(name,foreground=[("disabled","#9ca7b6")])
+            style.map(name,foreground=[("disabled",DISABLED)])
 
-        skin("TButton","white","#f5f6fe",INK,LINE)
-        skin("Primary.TButton",ACCENT,"#4338ca","white",padding=(23,11),disabled="#b8b9e6")
+        skin("TButton","white",STAGE,INK,LINE)
+        skin("Primary.TButton",ACCENT,ACCENT_DARK,"white",padding=(23,11))
         style.configure("Primary.TButton",font=app.font(14,True))
-        style.map("Primary.TButton",foreground=[("disabled","white")])
-        skin("Secondary.TButton",SOFT,"#e1e5ff",ACCENT,padding=(12,8))
-        skin("Quiet.TButton","white","#f0f3f8",MUTED,padding=(9,8))
-        skin("Ghost.TButton",BG,"#e8edf5",MUTED,padding=(9,8))
-        skin("Footer.TButton",BG,"#e8edf5",INK,LINE,padding=(12,8))
+        skin("Secondary.TButton",SOFT,"#cde6df",ACCENT,padding=(12,8))
+        skin("Quiet.TButton","white",STAGE,MUTED,padding=(9,8))
+        skin("Ghost.TButton",BG,NAV,MUTED,padding=(9,8))
+        skin("Footer.TButton",BG,NAV,INK,LINE,padding=(12,8))
         style.configure("Footer.TButton",background=BG)
         style.configure("Ghost.TButton",background=BG)
         style.configure("Primary.TButton",background=BG)
         skin("Small.TButton","white",SOFT,ACCENT,LINE,padding=(9,5))
-        skin("Mode.TButton",NAV,"#f5f7fb",MUTED,padding=(12,9),disabled=NAV)
-        skin("Selected.Mode.TButton","white","white",ACCENT,"#d9dff4",padding=(12,9))
+        skin("Mode.TButton",NAV,STAGE,MUTED,padding=(12,9),disabled=NAV)
+        skin("Selected.Mode.TButton","white","white",ACCENT,"#a9cfc3",padding=(12,9))
         style.configure("Selected.Mode.TButton",font=app.font(13,True))
         style.configure("Mode.TButton",background=NAV)
         style.configure("Selected.Mode.TButton",background=NAV)
 
         # Input fields keep native editing and dropdown behavior, with softer borders.
-        style.configure("TEntry",fieldbackground="#fafbfe",foreground=INK,padding=(p(10),p(7)),
+        style.configure("TEntry",fieldbackground=FIELD,foreground=INK,padding=(p(10),p(7)),
                         bordercolor=LINE,lightcolor=LINE,darkcolor=LINE,insertcolor=ACCENT)
-        style.map("TEntry",bordercolor=[("focus",ACCENT)],fieldbackground=[("disabled","#f0f3f7")])
-        style.configure("TCombobox",fieldbackground="#fafbfe",foreground=INK,padding=(p(9),p(7)),
-                        bordercolor=LINE,lightcolor=LINE,darkcolor=LINE,background="#fafbfe",arrowsize=p(12))
-        style.map("TCombobox",fieldbackground=[("readonly","#fafbfe"),("disabled","#f0f3f7")],
-                  foreground=[("readonly",INK),("disabled","#9aa5b5")],bordercolor=[("focus",ACCENT)])
+        focus = [("focus",ACCENT)]
+        style.map("TEntry",bordercolor=focus,lightcolor=focus,darkcolor=focus,
+                  fieldbackground=[("disabled",DISABLED_BG),("readonly",FIELD)])
+        style.configure("TCombobox",fieldbackground=FIELD,foreground=INK,padding=(p(9),p(7)),
+                        bordercolor=LINE,lightcolor=LINE,darkcolor=LINE,background=FIELD,arrowsize=p(12))
+        style.map("TCombobox",fieldbackground=[("disabled",DISABLED_BG),("readonly",FIELD)],
+                  foreground=[("disabled",DISABLED),("readonly",INK)],
+                  bordercolor=focus,lightcolor=focus,darkcolor=focus)
         self.root.option_add("*TCombobox*Listbox.font",app.font(13))
         self.root.option_add("*TCombobox*Listbox.selectBackground",SOFT)
         self.root.option_add("*TCombobox*Listbox.selectForeground",ACCENT)
         style.configure("Treeview",background="white",fieldbackground="white",font=app.font(13),
                         rowheight=p(36),borderwidth=0,foreground=INK)
         style.layout("Treeview",[("Treeview.treearea",{"sticky":"nsew"})])
-        style.configure("Treeview.Heading",background="#f7f9fc",foreground=MUTED,
+        style.configure("Treeview.Heading",background=STAGE,foreground=INK,
                         font=app.font(12,True),padding=(p(10),p(7)),borderwidth=0,relief="flat")
         style.layout("Treeview.Heading",[("Treeheading.padding",{"sticky":"nsew","children":[
             ("Treeheading.text",{"sticky":"we"})]})])
         style.map("Treeview",background=[("selected",SOFT)],foreground=[("selected",ACCENT)])
         style.configure("Vertical.TScrollbar",arrowsize=p(10),width=p(10),borderwidth=0,
-                        background="#d6deea",troughcolor="white",lightcolor="white",darkcolor="white")
-        style.configure("Horizontal.TProgressbar",background=ACCENT,troughcolor="#e9edf5",
+                        background=LINE,troughcolor="white",lightcolor="white",darkcolor="white")
+        style.configure("Horizontal.TProgressbar",background=ACCENT,troughcolor=NAV,
                         borderwidth=0,thickness=p(4),lightcolor=ACCENT,darkcolor=ACCENT)
-        style.configure("Horizontal.TScale",background="white",troughcolor="#e8ecf5",
+        style.configure("Horizontal.TScale",background="white",troughcolor=NAV,
                         sliderlength=p(14),sliderrelief="flat",borderwidth=0)

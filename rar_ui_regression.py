@@ -42,6 +42,7 @@ try:
         assert app.last_result and app.last_result.path.suffix == ".zip"
         app.switch_mode("extract")
         for name in ("rar5-psw.rar", "rar5-hpsw.rar", "rar3-comment-hpsw.rar"):
+            app.clear_list()
             app.add_paths([str(fixtures / name)])
             with patch("archive_studio.simpledialog.askstring", return_value="password") as dialog:
                 app.start()
@@ -49,6 +50,7 @@ try:
                 assert dialog.call_count == 1
                 assert dialog.call_args.kwargs["show"] == "●"
             assert app.last_result and app.last_result.files > 0, (name, errors)
+        app.clear_list()
         app.add_paths([str(fixtures / "rar5-hpsw.rar")])
         with patch("archive_studio.simpledialog.askstring", side_effect=["wrong", "password"]) as dialog:
             app.start()

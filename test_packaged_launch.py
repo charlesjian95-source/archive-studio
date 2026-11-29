@@ -60,3 +60,22 @@ for mode, flags in (("extract", []), ("convert", ["--convert"])):
         if member.is_file():
             assert (actual / member.relative_to(expected)).read_bytes() == member.read_bytes()
     print("Packaged EXE: real RAR", mode, "and encrypted-header crypto OK")
+
+broken_rar = folder / "不完整.rar"
+broken_rar.write_bytes(b"truncated")
+for mode, flags in (("extract", ["--extract"]), ("convert", ["--convert"])):
+    report = folder / ("batch-" + mode + ".json")
+    completed = subprocess.run(
+        [exe, "--diagnostic", str(report), "--diagnostic-run", *flags, "--",
+         str(rar), str(broken_rar), str(archive)],
+        timeout=30, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    assert completed.returncode == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["mode"] == mode and data["files"] == 3 and data["failures"] == 1, data
+    assert [item["status"] for item in data["batch_items"]] == ["done", "error", "done"], data
+    output = Path(data["batch_items"][2]["output"])
+    if mode == "convert":
+        output = engine.extract(output, folder / "batch-converted-check").path
+    assert (output / source.name / "作業.txt").read_bytes() == (source / "作業.txt").read_bytes()
+    print("Packaged EXE: mixed RAR/ZIP batch", mode, "continued past a corrupt archive")

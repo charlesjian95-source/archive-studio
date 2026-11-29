@@ -55,6 +55,12 @@ class Result(NamedTuple):
     seconds: float
 
 
+class ArchiveMember(NamedTuple):
+    name: str
+    is_dir: bool
+    size: int
+
+
 def check_cancel(cancel):
     if cancel is not None and cancel.is_set():
         raise Cancelled("工作已取消。")
@@ -177,7 +183,7 @@ def collect_inputs(inputs, cancel=None):
 
 
 @contextlib.contextmanager
-def read_archive(path, cancel=None, password=None):
+def read_archive(path, cancel=None, password=None, *, check_tar_end=False):
     path = Path(path)
     entries = []
     with path.open("rb") as probe:
@@ -230,6 +236,51 @@ def read_archive(path, cancel=None, password=None):
                     raise ArchiveError("壓縮包項目超過 100,000 個。")
             validate(entries)
             yield entries
+            if check_tar_end:
+                _check_tar_end(archive, cancel)
+
+
+def _check_tar_end(archive, cancel):
+    # tarfile may treat a bad later header as the end of the archive. Check the
+    # expected end marker, then drain the wrapper to validate compressor trailers.
+    check_cancel(cancel)
+    archive.fileobj.seek(archive.offset)
+    end = bytes(2 * tarfile.BLOCKSIZE)
+    if archive.fileobj.read(len(end)) != end:
+        raise ArchiveError("TAR 結尾不完整，或壓縮包內有損壞的標頭。")
+    padding = 0
+    while True:
+        check_cancel(cancel)
+        data = archive.fileobj.read(CHUNK)
+        if not data:
+            return
+        padding += len(data)
+        if data.count(0) != len(data) or padding > 16 * CHUNK:
+            raise ArchiveError("TAR 結尾有異常的資料或填補區塊。")
+
+
+def inspect_archive(path, cancel=None, password=None):
+    """Read validated names and sizes while leaving member payloads untouched."""
+    with read_archive(path, cancel, password) as entries:
+        return tuple(ArchiveMember(entry.name, entry.is_dir, entry.size) for entry in entries)
+
+
+def verify_archive(path, progress=None, cancel=None, password=None):
+    """Read each member in archive order and check available integrity records."""
+    with read_archive(path, cancel, password, check_tar_end=True) as entries:
+        meter = Meter(entries, progress, cancel)
+        files = 0
+        for entry in entries:
+            meter.begin(entry)
+            if not entry.is_dir:
+                files += 1
+                with entry.opener() as stream:
+                    _copy(stream, None, meter)
+            meter.finish()
+    check_cancel(cancel)
+    if progress:
+        progress(1.0, "完成", meter.total, meter.total)
+    return files, meter.total
 
 
 def unique_path(folder, name):
@@ -335,7 +386,8 @@ def _copy(source, target, meter):
         if not data:
             break
         meter.add(len(data))
-        target.write(data)
+        if target is not None:
+            target.write(data)
 
 
 def _write_entries(entries, stream, format_name, level, meter):

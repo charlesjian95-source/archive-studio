@@ -6,11 +6,15 @@ import subprocess
 import time
 import zipfile
 import archive_engine as engine
+from app_version import VERSION
 
 base = Path(__file__).parent
 manifest = json.loads((base / "dist" / "latest.json").read_text(encoding="utf-8"))
 app = Path(manifest["app"])
 package = Path(manifest["zip"])
+assert manifest["version"] == VERSION
+assert package.name == f"ArchiveStudio-{VERSION}-Windows-x64.zip"
+assert (app / "BUILD-INFO.txt").read_text(encoding="utf-8").startswith("Archive Studio " + VERSION + "\n")
 assert (app / "ArchiveStudio.exe").read_bytes().startswith(b"MZ")
 assert (app / "_internal" / "python310.dll").exists()
 assert (app / "_internal" / "assets" / "studio.ico").exists()

@@ -24,6 +24,8 @@ def check(root, app, label):
                 app.open_button, app.output_entry, app.tree, app.name_label,
                 app.format_combo, app.level_combo, app.add_button, app.clear_button,
                 app.remove_button, app.integration_button, app.format_note, app.drop_hint]
+    if app.mode in ("extract", "convert"):
+        controls.append(app.inspect_button)
     for widget in controls:
         if app.compact and widget in (app.format_note, app.drop_hint):
             continue
@@ -38,7 +40,7 @@ def check(root, app, label):
         if isinstance(widget, tk.Label) or widget in app.nav.values():
             assert widget.winfo_width() >= widget.winfo_reqwidth(), (
                 label, widget.cget("text"), widget.winfo_width(), widget.winfo_reqwidth())
-    buttons = [app.add_button, app.folder_button, app.remove_button, app.clear_button]
+    buttons = [app.add_button, app.folder_button, app.inspect_button, app.remove_button, app.clear_button]
     visible = [w for w in buttons if w.winfo_ismapped()]
     rectangles = [(w.winfo_rootx(), w.winfo_rootx()+w.winfo_width()) for w in visible]
     for i, a in enumerate(rectangles):

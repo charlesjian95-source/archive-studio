@@ -1,6 +1,7 @@
 """Local photo conversion. Outputs and incomplete files are never silently replaced."""
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 import io
 import os
@@ -22,6 +23,8 @@ EXTENSIONS = frozenset((".jpg", ".jpeg", ".jfif", ".png", ".webp", ".bmp", ".dib
 FORMATS = {"JPG": ("JPEG", ".jpg"), "PNG": ("PNG", ".png"),
            "WebP": ("WEBP", ".webp"), "AVIF": ("AVIF", ".avif"),
            "TIFF": ("TIFF", ".tiff"), "BMP": ("BMP", ".bmp")}
+LOSSY_FORMATS = frozenset(("JPG", "WebP", "AVIF"))
+MAX_TARGET_KB = 102_400
 MAX_FILES = 10_000
 SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
 
@@ -33,6 +36,11 @@ class Options:
     max_edge: int = 0
     keep_metadata: bool = False
     background: str = "white"
+    target_kb: int = 0
+
+    @property
+    def target_bytes(self):
+        return self.target_kb * 1024
 
     def validate(self):
         if self.format not in available_formats():
@@ -43,6 +51,10 @@ class Options:
             raise ArchiveError("最長邊必須介於 1 與 20,000 像素；0 代表原尺寸。")
         if self.background not in ("white", "black"):
             raise ArchiveError("請選擇白色或黑色背景。")
+        if type(self.target_kb) is not int or not 0 <= self.target_kb <= MAX_TARGET_KB:
+            raise ArchiveError("每張目標大小必須介於 1 與 102,400 KB。")
+        if self.target_kb and self.format not in LOSSY_FORMATS:
+            raise ArchiveError("目標檔案大小適用於 JPG、WebP 與 AVIF。")
 
 
 @dataclass(frozen=True)
@@ -65,6 +77,11 @@ class ItemResult:
     message: str
     input_bytes: int = 0
     output_bytes: int = 0
+    target_bytes: int = 0
+
+    @property
+    def exceeded_target(self):
+        return bool(self.target_bytes and self.output_bytes > self.target_bytes)
 
 
 @dataclass(frozen=True)
@@ -81,6 +98,10 @@ class BatchResult:
     def failures(self):
         return sum(item.status == "error" for item in self.items)
 
+    @property
+    def above_target(self):
+        return sum(item.exceeded_target for item in self.items)
+
 
 @dataclass
 class Preview:
@@ -90,6 +111,11 @@ class Preview:
     output_size: tuple[int, int]
     input_bytes: int
     output_bytes: int
+    target_bytes: int = 0
+
+    @property
+    def exceeded_target(self):
+        return bool(self.target_bytes and self.output_bytes > self.target_bytes)
 
 
 def available_formats():
@@ -220,26 +246,69 @@ def _load(path, options):
     return image, kwargs, size
 
 
+def _encode(image, encoder, kwargs, cancel):
+    check_cancel(cancel)
+    encoded = io.BytesIO()
+    try:
+        image.save(encoded, encoder, **kwargs)
+        check_cancel(cancel)
+        return encoded
+    except BaseException:
+        encoded.close()
+        raise
+
+
+def _encode_to_target(image, encoder, kwargs, target, cancel):
+    """Try at most nine encodes and keep an actual result that fits, if found."""
+    best = _encode(image, encoder, {**kwargs, "quality": 100}, cancel)
+    try:
+        if best.tell() <= target:
+            return best
+        candidate = _encode(image, encoder, {**kwargs, "quality": 1}, cancel)
+        if candidate.tell() <= best.tell():
+            best.close()
+            best = candidate
+        else:
+            candidate.close()
+        if best.tell() > target:
+            return best
+        low, high = 2, 99
+        while low <= high:
+            quality = (low + high) // 2
+            candidate = _encode(image, encoder, {**kwargs, "quality": quality}, cancel)
+            if candidate.tell() <= target:
+                best.close()
+                best = candidate
+                low = quality + 1
+            else:
+                candidate.close()
+                high = quality - 1
+        return best
+    except BaseException:
+        best.close()
+        raise
+
+
 def preview(source, options, cancel=None):
     check_cancel(cancel)
     image, kwargs, original_size = _load(source, options)
-    check_cancel(cancel)
-    output_size = image.size
-    encoded = io.BytesIO()
-    image.save(encoded, FORMATS[options.format][0], **kwargs)
-    check_cancel(cancel)
-    output_bytes = encoded.tell()
-    encoded.seek(0)
-    with Image.open(encoded) as saved:
-        after = saved.convert("RGBA")
-        after.thumbnail((560, 360), Image.Resampling.LANCZOS)
+    encoder = FORMATS[options.format][0]
+    with closing(image):
+        output_size = image.size
+        encoded = (_encode_to_target(image, encoder, kwargs, options.target_bytes, cancel)
+                   if options.target_bytes else _encode(image, encoder, kwargs, cancel))
+        with encoded:
+            output_bytes = encoded.tell()
+            encoded.seek(0)
+            with Image.open(encoded) as saved:
+                after = saved.convert("RGBA")
+                after.thumbnail((560, 360), Image.Resampling.LANCZOS)
     # Read the source in display orientation, independently of the output resize.
     with Image.open(source) as original:
         before = ImageOps.exif_transpose(original).convert("RGBA")
         before.thumbnail((560, 360), Image.Resampling.LANCZOS)
-    image.close()
-    encoded.close()
-    return Preview(before, after, original_size, output_size, Path(source).stat().st_size, output_bytes)
+    return Preview(before, after, original_size, output_size, Path(source).stat().st_size,
+                   output_bytes, options.target_bytes)
 
 
 def convert_batch(sources, output_dir, options=Options(), progress=None, item_callback=None, cancel=None):
@@ -280,16 +349,25 @@ def convert_batch(sources, output_dir, options=Options(), progress=None, item_ca
             check_cancel(cancel)
             final = unique_path(target_dir, source.path.stem + FORMATS[options.format][1])
             partial = unique_path(target_dir, final.name + ".partial")
-            with partial.open("xb") as output:
-                image.save(output, FORMATS[options.format][0], **kwargs)
+            encoder = FORMATS[options.format][0]
+            if options.target_bytes:
+                with _encode_to_target(image, encoder, kwargs, options.target_bytes, cancel) as encoded:
+                    with encoded.getbuffer() as data, partial.open("xb") as output:
+                        output.write(data)
+            else:
+                with partial.open("xb") as output:
+                    image.save(output, encoder, **kwargs)
             check_cancel(cancel)
             if final.exists():
                 final = unique_path(target_dir, final.name)
             commit_output(partial, final, cancel)
-            result = ItemResult(source.path, final, "done", "完成", sizes[index], final.stat().st_size)
+            result = ItemResult(source.path, final, "done", "完成", sizes[index],
+                                final.stat().st_size, options.target_bytes)
         except Cancelled:
             cancelled = True
-            result = ItemResult(source.path, partial, "cancelled", "已取消；未完成檔案保留。", sizes[index])
+            has_partial = partial is not None and partial.exists()
+            message = "已取消；未完成檔案保留。" if has_partial else "已取消"
+            result = ItemResult(source.path, partial if has_partial else None, "cancelled", message, sizes[index])
         except Exception as exc:
             message = str(exc) or type(exc).__name__
             if partial is not None and partial.exists():

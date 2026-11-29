@@ -1,17 +1,26 @@
 # Archive Studio 檔案工具
 
-Windows 10 / 11 64 位元桌面程式。支援壓縮包與照片轉檔。繁體中文介面，所有檔案在本機處理，不需登入或上傳。
+Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次解壓或轉換 ZIP／RAR／TAR，以及批次轉檔與縮小照片。繁體中文介面，所有檔案在本機處理。
 
 [下載 Windows 可攜版](https://github.com/charlesjian95-source/archive-studio/releases/latest) · [原始碼](https://github.com/charlesjian95-source/archive-studio)
 
 ## 開啟程式
 
-到 Releases 下載 Windows 可攜版 ZIP，將整個 ZIP 解壓縮後，開啟 ArchiveStudio.exe。
-如果是從原始碼下載的專案，請依下方「從原始碼執行與打包」操作；本機最新建置路徑記錄在 dist\latest.json。
-請保留同層的 _internal 資料夾；若要搬移程式，請搬移整個 ArchiveStudio 資料夾。
-使用打包完成的程式不需要另外安裝 Python。
+1. 到 Releases 下載名稱含有 `Windows-x64.zip` 的可攜版，並完整解壓縮。
+2. 開啟 `ArchiveStudio.exe`。搬移程式時請搬移整個 `ArchiveStudio` 資料夾，讓 `_internal` 保持在 EXE 同層。
+3. 要從開始功能表或檔案右鍵開啟，在新版視窗點「Windows 整合」一次，就會建立或更新捷徑。
 
-如果拿到 ArchiveStudio-Windows-x64.zip，請先將整個壓縮包解壓縮，再開啟裡面的 ArchiveStudio.exe。
+從原始碼下載的專案請依下方「從原始碼執行與打包」操作。本機最新建置路徑記錄在 `dist\latest.json`。
+
+## 1.5 批次處理、內容檢查與新配色
+
+- **批次解壓與轉檔**。在「解壓縮」或「轉換格式」一次選取或拖入多個壓縮包。每個壓縮包各自輸出，同名時自動編號。個別失敗會列在結果裡，其餘檔案繼續處理。RAR 分卷請只加入第一卷。
+- **先查看內容**。選取一個壓縮包並點「查看內容」，可搜尋檔名或路徑、查閱原始大小，再決定是否解壓。
+- **檢查完整性**。從「查看內容」開啟檢查，會讀取檔案內容但不產生解壓輸出。ZIP 與 RAR 會驗證格式提供的校驗資料。TAR 檢查結構及檔案大小，壓縮的 TAR 也會檢查壓縮串流。
+- **照片容量目標**。輸出 JPG、WebP 或 AVIF 時，可以指定每張照片的 KB 上限。程式會在所選尺寸下自動調整品質，預覽與結果會標示仍超過目標的檔案。
+- **深青綠介面**。新版使用深青綠標示主要操作與選取位置，統一表格、進度、焦點提示和程式圖示。完成、警告及錯誤仍有各自的文字。
+
+操作參考 [PeaZip 的多檔解壓](https://peazip.github.io/how-to-extract-rar-zip-archives.html)與[內容搜尋](https://peazip.github.io/how-to-open-rar-tar-zip-files.html)、[Bandizip 的完整性檢查](https://en.bandisoft.com/bandizip/help/archive-test/)、[IrfanView 的 JPG 檔案大小設定](https://www.irfanview.com/faq.htm)，以及 [GitHub Primer 的介面色彩](https://primer.style/product/primitives/color/)。
 
 ## 1.4：RAR 解壓縮與轉檔
 
@@ -82,12 +91,12 @@ Windows 11 的舊式右鍵功能可能位於「顯示其他選項」中。
 
 ## 使用方法
 
-1. 在上方選「壓縮檔案」、「解壓縮」、「壓縮包互轉」或「照片轉檔」。
+1. 在上方選「壓縮檔案」、「解壓縮」、「轉換格式」或「照片轉檔」。
 2. 加入檔案／資料夾，或將檔案拖進視窗。
 3. 選擇名稱、格式、壓縮程度與儲存位置，按下開始。
 4. 完成後按「開啟輸出位置」。
 
-壓縮可以同時加入多個檔案與資料夾；解壓縮、轉換一次處理一個壓縮包。
+壓縮可以同時加入多個檔案與資料夾。解壓縮和轉換可混合加入多個支援的壓縮包，批次轉檔依各來源檔名命名。
 「移出清單」及「清空清單」只調整選取項目，不會刪除實際檔案。
 
 ## 支援格式
@@ -109,7 +118,7 @@ JPG、MP4、現有壓縮檔等內容可能無法再顯著縮小。
 - 解壓縮永遠另建新資料夾；格式互轉採串流處理，不需先解壓到暫存資料夾。
 - 取消或失敗的內容會標記為 .partial 並保留，不會自動清除；介面會顯示位置。
 - 不接受壓縮包內的絕對路徑、上層跳轉、符號連結、硬連結、裝置檔、Windows 保留檔名、重複檔名和大小寫衝突。
-- 單次未壓縮內容上限 20 GB、最多 100,000 個項目。程式會先檢查磁碟空間。
+- 每個壓縮包的未壓縮內容上限 20 GB、最多 100,000 個項目。寫入前會檢查磁碟空間。
 - 保留一般檔案內容、結構與檔案修改時間；不保留 NTFS 權限、替代資料串流、檔案擁有者或連結。
 - 請避免在執行期間修改來源或輸出資料夾。
 
@@ -126,9 +135,11 @@ py -3.10 -m venv .venv
 測試（介面測試需要可開啟視窗的 Windows 環境）：
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_archive_engine test_rar_support test_launch test_photo_engine
+.\.venv\Scripts\python.exe -m unittest -v test_archive_engine test_archive_batch test_archive_inspection test_rar_support test_launch test_photo_engine
 .\.venv\Scripts\python.exe layout_regression.py
 .\.venv\Scripts\python.exe gui_smoke_test.py
+.\.venv\Scripts\python.exe archive_batch_ui_regression.py
+.\.venv\Scripts\python.exe test_archive_inspector_ui.py
 .\.venv\Scripts\python.exe rar_ui_regression.py
 .\.venv\Scripts\python.exe photo_ui_regression.py
 ```

@@ -11,6 +11,7 @@ from PIL import Image, ImageTk
 
 import photo_engine as photos
 from archive_engine import ArchiveError, Cancelled
+from visual_theme import BG, CHECKER, DANGER, EMPTY_INK, INK, MUTED, STAGE, SUCCESS, WARNING
 
 PRESETS = {
     "自訂": None,
@@ -20,6 +21,8 @@ PRESETS = {
     "分享 JPG · 長邊 1600": ("JPG", 82, "1600 px"),
 }
 SIZES = ("保留原尺寸", "3840 px", "2560 px", "1920 px", "1600 px", "1280 px", "自訂長邊")
+QUALITY_MODE = "固定品質"
+TARGET_MODE = "目標檔案大小"
 
 
 def size_text(value):
@@ -28,6 +31,14 @@ def size_text(value):
         if value < 1024 or unit == "GB":
             return (str(int(value)) if unit == "B" else "%.1f" % value) + " " + unit
         value /= 1024
+
+
+def output_size_text(record, approximate=False):
+    text = ("約 " if approximate else "") + size_text(record.output_bytes)
+    if record.target_bytes:
+        outcome = "超過目標" if record.exceeded_target else "符合目標"
+        text += " · %s %s" % (outcome, size_text(record.target_bytes))
+    return text
 
 
 class PhotoPanel:
@@ -50,6 +61,8 @@ class PhotoPanel:
         self.preset = tk.StringVar(value="通用 JPG · 高畫質")
         self.format = tk.StringVar(value="JPG")
         self.quality = tk.DoubleVar(value=90)
+        self.compression_mode = tk.StringVar(value=QUALITY_MODE)
+        self.target_kb = tk.StringVar(value="500")
         self.resize = tk.StringVar(value="保留原尺寸")
         self.custom_edge = tk.StringVar(value="1920")
         self.metadata = tk.BooleanVar(value=False)
@@ -59,6 +72,7 @@ class PhotoPanel:
         self._load_preferences()
         self.frame = tk.Frame(parent, bg=parent.cget("bg"))
         self.build()
+        self.target_kb.trace_add("write", lambda *_: self.schedule_preview())
         self.refresh_options(mark_custom=False)
 
     def _load_preferences(self):
@@ -71,6 +85,11 @@ class PhotoPanel:
             quality = data.get("quality", 90)
             if type(quality) is int and 1 <= quality <= 100:
                 self.quality.set(quality)
+            target = data.get("target_kb")
+            if type(target) is int and 1 <= target <= photos.MAX_TARGET_KB:
+                self.target_kb.set(str(target))
+            if data.get("compression_mode") == TARGET_MODE:
+                self.compression_mode.set(TARGET_MODE)
             if data.get("resize") in SIZES:
                 self.resize.set(data["resize"])
             edge = str(data.get("custom_edge", "1920"))
@@ -91,7 +110,12 @@ class PhotoPanel:
     def save_preferences(self):
         if not self.persist:
             return
+        try:
+            target = self.parse_target_kb()
+        except ArchiveError:
+            target = 500
         data = {"format": self.format.get(), "quality": round(self.quality.get()),
+                "compression_mode": self.compression_mode.get(), "target_kb": target,
                 "resize": self.resize.get(), "custom_edge": self.custom_edge.get(),
                 "metadata": self.metadata.get(), "background": self.background.get(),
                 "last_folder": self.last_folder, "output": self.output.get()}
@@ -129,8 +153,21 @@ class PhotoPanel:
                 raise ArchiveError("最長邊請輸入 1 到 20,000。")
         else:
             edge = int(value.split()[0])
+        target = self.parse_target_kb() if self.target_active() else 0
         return photos.Options(self.format.get(), round(float(self.quality.get())), edge,
-                              self.metadata.get(), "white" if self.background.get()=="白色背景" else "black")
+                              self.metadata.get(), "white" if self.background.get()=="白色背景" else "black",
+                              target_kb=target)
+
+    def target_active(self):
+        return self.format.get() in photos.LOSSY_FORMATS and self.compression_mode.get() == TARGET_MODE
+
+    def parse_target_kb(self):
+        text = self.target_kb.get().strip()
+        if text.isdecimal() and len(text) <= 6:
+            target = int(text)
+            if 1 <= target <= photos.MAX_TARGET_KB:
+                return target
+        raise ArchiveError("每張目標大小請輸入 1 到 102,400 KB 的整數。")
 
     def quality_changed(self, value):
         self.quality_label.configure(text=str(round(float(value))))
@@ -142,13 +179,29 @@ class PhotoPanel:
         if values:
             self.format.set(values[0])
             self.quality.set(values[1])
+            self.compression_mode.set(QUALITY_MODE)
             self.resize.set(values[2])
             self.refresh_options(mark_custom=False)
 
     def refresh_options(self, mark_custom=True):
         if mark_custom:
             self.preset.set("自訂")
-        lossy = self.format.get() in ("JPG", "WebP", "AVIF")
+        lossy = self.format.get() in photos.LOSSY_FORMATS
+        target_active = self.target_active()
+        self.compression_combo.configure(state="readonly" if lossy and not self.app.busy else "disabled")
+        if lossy:
+            self.lossless_label.grid_remove()
+            self.compression_combo.grid()
+        else:
+            self.compression_combo.grid_remove()
+            self.lossless_label.grid()
+        self.target_entry.configure(state="disabled" if self.app.busy else "normal")
+        if target_active:
+            self.quality_frame.grid_remove()
+            self.target_frame.grid()
+        else:
+            self.target_frame.grid_remove()
+            self.quality_frame.grid()
         self.quality_slider.configure(state="normal" if lossy and not self.app.busy else "disabled")
         self.quality_label.configure(text=str(round(self.quality.get())) if lossy else "無損")
         self.background_combo.configure(state="readonly" if self.format.get() in ("JPG","BMP") and not self.app.busy else "disabled")
@@ -157,9 +210,13 @@ class PhotoPanel:
             self.custom_frame.pack(side="right")
         else:
             self.custom_frame.pack_forget()
-        self.note.configure(text="JPG／BMP 會套用背景色，原圖保留。"
-                            if self.format.get() in ("JPG","BMP") else
-                            "保留透明背景與來源資料夾結構。")
+        if target_active:
+            note = "自動調整品質，超過目標會標記。"
+        elif self.format.get() in ("JPG", "BMP"):
+            note = "JPG／BMP 會套用背景色，原圖保留。"
+        else:
+            note = "保留透明背景與來源資料夾結構。"
+        self.note.configure(text=note)
         self.schedule_preview()
 
     def choose_files(self):
@@ -224,7 +281,7 @@ class PhotoPanel:
             if discovery.skipped:
                 self.count.configure(text=self.count.cget("text")+" · 略過 %d 個非照片／連結"%discovery.skipped)
             if not discovery.sources:
-                self.app.status.configure(text="這些項目裡沒有可加入的照片。",fg="#67768c")
+                self.app.status.configure(text="這些項目裡沒有可加入的照片。",fg=MUTED)
             self.app.update_start_state()
         elif event=="photo_add_error":
             self.count.configure(text="加入失敗")
@@ -239,19 +296,22 @@ class PhotoPanel:
                 self.preview_data.before.close(); self.preview_data.after.close()
             self.preview_data=result
             if error:
-                self.preview_info.configure(text=error)
+                self.preview_info.configure(text=error, fg=DANGER)
                 self.render_preview()
             else:
                 ow,oh=result.original_size; nw,nh=result.output_size
-                self.preview_info.configure(text="原圖 %d × %d · %s\n輸出 %d × %d · 約 %s"%(ow,oh,size_text(result.input_bytes),nw,nh,size_text(result.output_bytes)))
+                text = "原圖 %d × %d · %s\n輸出 %d × %d · %s" % (
+                    ow, oh, size_text(result.input_bytes), nw, nh, output_size_text(result, approximate=True))
+                self.preview_info.configure(text=text, fg=WARNING if result.exceeded_target else MUTED)
                 self.render_preview()
         elif event=="photo_item":
             index,item=data
             iid=str(index)
             if self.tree.exists(iid):
-                status={"done":"完成 · "+size_text(item.output_bytes),"error":"失敗","cancelled":"已取消","pending":"尚未處理"}[item.status]
+                status={"done":"超過目標 · "+size_text(item.output_bytes) if item.exceeded_target else
+                        "完成 · "+size_text(item.output_bytes),"error":"失敗","cancelled":"已取消","pending":"尚未處理"}[item.status]
                 values=list(self.tree.item(iid,"values")); values[2]=status
-                self.tree.item(iid,values=values,tags=(item.status,))
+                self.tree.item(iid,values=values,tags=("above_target" if item.exceeded_target else item.status,))
                 self.tree.see(iid)
 
     def rebuild(self):
@@ -273,7 +333,7 @@ class PhotoPanel:
                 self.preview_data.before.close(); self.preview_data.after.close()
                 self.preview_data = None
             self.canvas.delete("all")
-            self.preview_info.configure(text="選取一張照片即可預覽。")
+            self.preview_info.configure(text="選取一張照片即可預覽。", fg=MUTED)
             self.render_preview()
         self.app.update_start_state()
 
@@ -308,10 +368,18 @@ class PhotoPanel:
         source=self.sources[int(selected[0])].path
         generation=self.preview_version
         cancel=self.preview_cancel
-        try: options=self.options()
+        try:
+            options=self.options()
         except ArchiveError as exc:
-            self.preview_info.configure(text=str(exc)); return
-        self.preview_info.configure(text="正在產生轉檔預覽…")
+            if self.preview_data:
+                self.preview_data.before.close()
+                self.preview_data.after.close()
+                self.preview_data = None
+            self.preview_info.configure(text=str(exc), fg=DANGER)
+            self.render_preview()
+            return
+        self.preview_info.configure(text="正在計算目標大小的預覽…" if options.target_bytes else
+                                    "正在產生轉檔預覽…", fg=MUTED)
         if self.preview_future:
             self.preview_future.cancel()
         def worker():
@@ -328,8 +396,8 @@ class PhotoPanel:
         self.preview_info.configure(wraplength=max(self.app.px(160),self.preview_frame.winfo_width()-self.app.px(28)))
         if not self.preview_data:
             self.canvas.delete("all")
-            self.canvas.create_image(width/2,height/2-self.app.px(18),image=self.app.visuals.icon("photos",50,"#b3bed4"))
-            self.canvas.create_text(width/2,height/2+self.app.px(27),text="選取照片，查看轉檔效果",fill="#8996ad",font=self.app.font(12))
+            self.canvas.create_image(width/2,height/2-self.app.px(18),image=self.app.visuals.icon("photos",50,EMPTY_INK))
+            self.canvas.create_text(width/2,height/2+self.app.px(27),text="選取照片，查看轉檔效果",fill=MUTED,font=self.app.font(12))
             return
         image=self.preview_data.before if self.preview_choice.get()=="before" else self.preview_data.after
         thumb=image.copy()
@@ -345,7 +413,7 @@ class PhotoPanel:
             for y in range(0,thumb.height,step):
                 for x in range(0,thumb.width,step):
                     self.canvas.create_rectangle(x0+x,y0+y,x0+min(x+step,thumb.width),y0+min(y+step,thumb.height),
-                        fill="white" if ((x//step+y//step)%2==0) else "#e2e7f0",outline="")
+                        fill="white" if ((x//step+y//step)%2==0) else CHECKER,outline="")
         self.canvas.create_image(self.canvas.winfo_width()/2,self.canvas.winfo_height()/2,image=self.tk_preview)
         thumb.close()
 
@@ -367,18 +435,18 @@ class PhotoPanel:
         width = min(p(1060), self.root.winfo_screenwidth() - p(80))
         height = min(p(700), self.root.winfo_screenheight() - p(100))
         win.geometry("%dx%d" % (width, height))
-        win.configure(bg="#f2f5fa")
+        win.configure(bg=BG)
         win.grid_rowconfigure(1, weight=1)
         for col in range(2):
             win.grid_columnconfigure(col, weight=1, uniform="preview")
         data = self.preview_data
         images = [data.before.copy(), data.after.copy()]
         original = "原圖 · %d × %d · %s" % (*data.original_size, size_text(data.input_bytes))
-        converted = "轉檔預覽 · %d × %d · 約 %s" % (*data.output_size, size_text(data.output_bytes))
+        converted = "轉檔預覽 · %d × %d · %s" % (*data.output_size, output_size_text(data, approximate=True))
         canvases = []
         for index, title in enumerate((original, converted)):
             self.label(win, title, 13, bold=True).grid(row=0, column=index, sticky="ew", padx=p(14), pady=p(14))
-            canvas = tk.Canvas(win, background="#e9ecf3", highlightthickness=0)
+            canvas = tk.Canvas(win, background=STAGE, highlightthickness=0)
             canvas.grid(row=1, column=index, sticky="nsew", padx=p(10), pady=(0, p(14)))
             canvases.append(canvas)
         references = {}
@@ -420,7 +488,7 @@ class PhotoPanel:
         self.app.cancel.clear()
         self.app.progress["value"]=0
         self.app.percent.configure(text="0%")
-        self.app.status.configure(text="正在轉換照片…",fg="#20263a")
+        self.app.status.configure(text="正在轉換照片…",fg=INK)
         self.app.detail.configure(text="完成的照片會保留；取消後可查看逐張結果。")
         self.save_preferences()
         self.app.set_busy(True)
@@ -441,11 +509,15 @@ class PhotoPanel:
         self.result=result
         if result.cancelled:
             text="已取消 · 完成 %d 張，失敗 %d 張"%(result.files,result.failures)
-            color="#67768c"
+            color=MUTED
         else:
             text="完成 %d 張照片"%result.files
             if result.failures: text+=" · %d 張失敗（查看結果）"%result.failures
-            color="#267862" if not result.failures else "#b64c58"
+            color=SUCCESS if not result.failures else DANGER
+        if result.above_target:
+            text += " · %d 張超過目標" % result.above_target
+            if not result.failures:
+                color = WARNING
         self.app.status.configure(text=text,fg=color)
         self.app.detail.configure(text="%s → %s · %.1f 秒 · 原始照片保留"%(size_text(result.original_bytes),size_text(result.output_bytes),result.seconds))
         self.app.percent.configure(text="已取消" if result.cancelled else "100%")
@@ -457,8 +529,8 @@ class PhotoPanel:
         win=tk.Toplevel(self.root)
         win.title("照片轉檔結果")
         win.geometry("%dx%d"%(self.app.px(800),self.app.px(440)))
-        win.configure(bg="#f2f5fa")
-        rows=tk.Frame(win,bg="#f2f5fa")
+        win.configure(bg=BG)
+        rows=tk.Frame(win,bg=BG)
         rows.pack(fill="both",expand=True,padx=self.app.px(14),pady=self.app.px(14))
         tree=ttk.Treeview(rows,columns=("source","status","detail"),show="headings")
         for key,title,width in (("source","照片",230),("status","結果",80),("detail","輸出檔案／原因",440)):
@@ -469,6 +541,8 @@ class PhotoPanel:
         scroll.pack(side="right",fill="y")
         for index,item in enumerate(self.result.items):
             status={"done":"完成","error":"失敗","cancelled":"已取消","pending":"尚未處理"}[item.status]
+            if item.exceeded_target:
+                status = "超過目標"
             detail=str(item.output) if item.status=="done" else item.message
             tree.insert("","end",iid=str(index),values=(item.source.name,status,detail))
         detail=tk.Text(win,height=3,wrap="word",font=self.app.font(12),relief="flat")
@@ -477,7 +551,11 @@ class PhotoPanel:
             selected=tree.selection()
             if selected:
                 item=self.result.items[int(selected[0])]
-                detail.delete("1.0","end"); detail.insert("1.0",str(item.source)+"\n"+(str(item.output) if item.output else item.message))
+                summary = str(item.output) if item.output else item.message
+                if item.status == "done":
+                    summary += "\n輸出大小 " + output_size_text(item)
+                detail.delete("1.0","end")
+                detail.insert("1.0", str(item.source) + "\n" + summary)
         tree.bind("<<TreeviewSelect>>",select)
         def open_selected(event=None):
             selected=tree.selection()

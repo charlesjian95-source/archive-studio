@@ -11,10 +11,12 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from app_version import VERSION
+from archive_batch import BatchResult, run_batch
 import archive_engine as engine
 from photo_panel import PhotoPanel
 import photo_engine as photos
-from visual_theme import Visuals, Card, BG, INK, MUTED, ACCENT, LINE, NAV
+from visual_theme import ACCENT, BG, DANGER, EMPTY_INK, INK, MUTED, NAV, ROW_ALT, SUCCESS, Card, Visuals
 
 APP_NAME = "Archive Studio 檔案工具"
 MODES = {
@@ -107,10 +109,11 @@ class ArchiveApp:
         self.last_input_dir = str(Path.home())
         self.output_chosen = False
         self.name = tk.StringVar(value="我的壓縮包")
+        self.batch_name = tk.StringVar(value="各自使用來源檔名")
         self.output = tk.StringVar(value=str(Path.home() / "Downloads" / "Archive Studio"))
         self.format = tk.StringVar(value="ZIP")
         self.level = tk.StringVar(value="標準 · 速度與大小平衡")
-        root.title(APP_NAME + "  1.4")
+        root.title(APP_NAME + "  " + VERSION)
         root.configure(bg=BG)
         width, height = root.winfo_screenwidth(), root.winfo_screenheight()
         if sys.platform == "win32":
@@ -174,7 +177,7 @@ class ArchiveApp:
         self.integration_button = ttk.Button(header, text="Windows 整合", style="Ghost.TButton",
             image=self.visuals.icon("settings",17,MUTED),compound="left",command=self.install_integration)
         self.integration_button.grid(row=0, column=3, rowspan=2, sticky="e",padx=(p(12),0))
-        self.local_badge = self.label(header,"●  本機處理",12,"#188675")
+        self.local_badge = self.label(header, "●  本機處理", 12, ACCENT)
         self.local_badge.grid(row=0,column=2,rowspan=2,sticky="e")
         self.header_subtitle = self.label(header, "壓縮、解壓縮與照片轉檔", 12, MUTED)
         self.header_subtitle.grid(
@@ -207,6 +210,7 @@ class ArchiveApp:
         bar.grid(row=1, column=0, sticky="ew", padx=p(16), pady=(0, p(10)))
         self.add_button = ttk.Button(bar, text="加入檔案", style="Secondary.TButton",image=self.visuals.icon("add",16),compound="left",command=self.choose_files)
         self.add_button.pack(side="left")
+        self.inspect_button = ttk.Button(bar, text="查看內容", command=self.inspect_selected)
         self.folder_button = ttk.Button(bar, text="加入資料夾",image=self.visuals.icon("folder",16,MUTED),compound="left",command=self.choose_folder)
         self.folder_button.pack(side="left", padx=(p(8), 0))
         self.remove_button = ttk.Button(bar, text="移出清單", style="Quiet.TButton",command=self.remove_selected)
@@ -220,7 +224,7 @@ class ArchiveApp:
         self.tree.heading("name", text="檔案名稱", anchor="w")
         self.tree.heading("kind", text="類型", anchor="w")
         self.tree.heading("size", text="大小", anchor="e")
-        self.tree.tag_configure("alternate",background="#fafbfe")
+        self.tree.tag_configure("alternate", background=ROW_ALT)
         self.tree.column("name", width=p(420), minwidth=p(170))
         self.tree.column("kind", width=p(90), stretch=False)
         self.tree.column("size", width=p(105), stretch=False, anchor="e")
@@ -229,10 +233,11 @@ class ArchiveApp:
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<Delete>", lambda event: self.remove_selected())
         self.tree.bind("<Control-a>", lambda event: self.tree.selection_set(self.tree.get_children()))
+        self.tree.bind("<<TreeviewSelect>>", lambda event: self.update_inspector_state())
         scroll.pack(side="right", fill="y")
         self.empty_state = tk.Label(tree_frame, text="把檔案拖到這裡\n或點選上方「加入檔案」", bg="white",
                                     fg=MUTED, font=self.font(13), justify="center",bd=0,pady=p(8),
-                                    image=self.visuals.icon("folder",38,"#a5b0d0"),compound="top")
+                                    image=self.visuals.icon("folder", 38, EMPTY_INK), compound="top")
         self.empty_state.place(relx=0.5, rely=0.55, anchor="center")
         self.drop_hint = self.label(files, "將檔案或資料夾拖到這裡，或使用上方按鈕加入。", 12, MUTED)
         self.drop_hint.grid(row=3, column=0, sticky="ew", padx=p(16), pady=(p(8), p(10)))
@@ -292,7 +297,8 @@ class ArchiveApp:
         self.open_button = ttk.Button(actions, text="開啟輸出位置",style="Footer.TButton",image=self.visuals.icon("open",16,MUTED),compound="left",command=self.open_result,
                                       state="disabled")
         self.open_button.pack(side="left")
-        self.result_button = ttk.Button(actions, text="查看逐張結果",style="Footer.TButton",command=lambda: self.photo_panel.show_results(), state="disabled")
+        self.result_button = ttk.Button(actions, text="查看逐張結果", style="Footer.TButton",
+                                        command=self.show_results, state="disabled")
         self.start_button = ttk.Button(actions, style="Primary.TButton", text="開始壓縮",
                                       command=self.start)
         self.start_button.pack(side="right")
@@ -322,7 +328,7 @@ class ArchiveApp:
             return
         self.mode = mode
         self.last_result = self.mode_results[mode]
-        self.open_button.configure(state="normal" if self.last_result else "disabled")
+        self.update_result_buttons()
         title, subtitle, action = MODES[mode]
         self.start_button.configure(text=action)
         for key, button in self.nav.items():
@@ -331,8 +337,6 @@ class ArchiveApp:
             self.archive_files.grid_remove()
             self.archive_settings.grid_remove()
             self.photo_panel.frame.grid(row=2, column=0, rowspan=2, sticky="nsew")
-            self.result_button.pack(side="left", padx=(self.px(8), 0))
-            self.result_button.configure(state="normal" if self.photo_panel.result else "disabled")
             self.status.configure(text="加入照片後，選取一張即可預覽。", fg=INK)
             self.detail.configure(text="HEIC／HEIF、JPG、PNG、WebP、AVIF、TIFF、BMP。")
             self.photo_panel.schedule_preview()
@@ -341,15 +345,16 @@ class ArchiveApp:
         self.photo_panel.frame.grid_remove()
         self.archive_files.grid()
         self.archive_settings.grid()
-        self.result_button.pack_forget()
-        self.add_button.configure(text="加入檔案" if mode == "compress" else "選擇壓縮包")
-        self.empty_state.configure(image=self.visuals.icon("folder" if mode=="compress" else mode,38,"#a5b0d0"))
+        self.add_button.configure(text="加入檔案" if mode == "compress" else "加入壓縮包")
+        self.empty_state.configure(image=self.visuals.icon("folder" if mode == "compress" else mode, 38, EMPTY_INK))
         if mode == "compress":
+            self.inspect_button.pack_forget()
             self.folder_button.pack(side="left", padx=(self.px(8), 0))
             self.drop_hint.configure(text="將檔案或資料夾拖到這裡，或使用上方按鈕加入。")
         else:
             self.folder_button.pack_forget()
-            self.drop_hint.configure(text="拖入 ZIP、RAR、TAR 壓縮包，或按「選擇壓縮包」。")
+            self.inspect_button.pack(side="left", padx=(self.px(8), 0))
+            self.drop_hint.configure(text="可一次加入多個 ZIP、RAR 或 TAR 壓縮包。")
         self.files_title.configure(text="待壓縮的檔案與資料夾" if mode == "compress" else
                                   "要解壓縮的壓縮包" if mode == "extract" else "要轉換的壓縮包")
         self.refresh_tree()
@@ -359,6 +364,8 @@ class ArchiveApp:
         self.status.configure(text="準備就緒", fg=INK)
         self.detail.configure(text="原始檔保留；同名輸出自動編號。" if mode == "compress" else
                               "可讀 ZIP、RAR、TAR；RAR 可解壓或轉成 ZIP／TAR。")
+        if isinstance(self.last_result, BatchResult):
+            self.show_batch_summary(self.last_result)
         self.update_start_state()
 
     def install_integration(self):
@@ -374,12 +381,15 @@ class ArchiveApp:
         if self.mode == "photos":
             return
         extracting = self.mode == "extract"
-        self.name_entry.configure(state="disabled" if extracting or self.busy else "normal")
+        batch = self.mode in ("extract", "convert") and len(self.selections[self.mode]) > 1
+        self.name_entry.configure(textvariable=self.batch_name if batch else self.name,
+                                  state="disabled" if extracting or batch or self.busy else "normal")
         self.format_combo.configure(state="disabled" if extracting or self.busy else "readonly")
         self.level_combo.configure(state="disabled" if extracting or self.busy or
                                    self.format.get() == "TAR" else "readonly")
-        self.name_label.configure(text="解壓後依原檔命名" if extracting else "壓縮包名稱")
-        text = ("解壓後另建資料夾，不會覆蓋既有檔案。" if extracting else
+        self.name_label.configure(text="輸出名稱" if extracting or batch else "壓縮包名稱")
+        text = ("每個壓縮包都會解壓到獨立資料夾。" if extracting else
+                "每個壓縮包依原名轉換，同名輸出會自動加上編號。" if batch else
                 "TAR 只打包，不縮小檔案；需要壓縮請選 ZIP 或 TAR.GZ。"
                 if self.format.get() == "TAR" else
                 "ZIP 適合 Windows 分享；TAR.GZ 適合跨平台使用。")
@@ -409,21 +419,21 @@ class ArchiveApp:
                 messagebox.showerror("找不到檔案", str(path), parent=self.root)
                 return
             if self.mode != "compress" and not path.is_file():
-                messagebox.showinfo("請選擇壓縮包", "解壓縮與轉換格式需要一個壓縮包檔案。", parent=self.root)
+                messagebox.showinfo("請選擇壓縮包", "解壓縮與轉換格式需要壓縮包檔案。", parent=self.root)
                 return
             valid.append(str(path.absolute()))
-        if self.mode != "compress":
-            if len(valid) != 1:
-                messagebox.showinfo("一次處理一個壓縮包", "請只加入一個壓縮包。", parent=self.root)
-                return
-            self.selections[self.mode] = valid
-        else:
-            current = self.selections[self.mode]
-            for path in valid:
-                if os.path.normcase(path) not in {os.path.normcase(p) for p in current}:
-                    current.append(path)
+
+        current = self.selections[self.mode]
+        was_empty = not current
+        known = {os.path.normcase(path) for path in current}
+        for path in valid:
+            key = os.path.normcase(path)
+            if key not in known:
+                current.append(path)
+                known.add(key)
         self.refresh_tree()
-        self.suggest_name()
+        if was_empty:
+            self.suggest_name()
         if valid:
             self.last_input_dir = str(Path(valid[0]).parent)
 
@@ -435,7 +445,7 @@ class ArchiveApp:
         else:
             self.empty_state.configure(text="把檔案或資料夾拖到這裡\n或點選上方按鈕加入"
                                        if self.mode == "compress" else
-                                       "把壓縮包拖到這裡\n或點選「選擇壓縮包」")
+                                       "把壓縮包拖到這裡\n或點選「加入壓縮包」")
             self.empty_state.place(relx=0.5, rely=0.55, anchor="center")
         for index, value in enumerate(paths):
             path = Path(value)
@@ -447,6 +457,8 @@ class ArchiveApp:
                 kind, size = "無法讀取", "—"
             self.tree.insert("", "end", iid=str(index), values=(path.name, kind, size),tags=("alternate",) if index%2 else ())
         self.count.configure(text=str(len(paths)) + " 個項目" if paths else "尚未加入")
+        self.refresh_format()
+        self.update_inspector_state()
         self.update_start_state()
 
     def choose_files(self):
@@ -457,8 +469,8 @@ class ArchiveApp:
         if self.mode == "compress":
             paths = filedialog.askopenfilenames(parent=self.root, title="加入要壓縮的檔案", initialdir=self.last_input_dir, filetypes=[("所有檔案", "*")])
         else:
-            path = filedialog.askopenfilename(parent=self.root, title="選擇壓縮包", initialdir=self.last_input_dir, filetypes=types)
-            paths = [path] if path else []
+            paths = filedialog.askopenfilenames(parent=self.root, title="加入壓縮包",
+                                               initialdir=self.last_input_dir, filetypes=types)
         if paths:
             self.add_paths(paths)
 
@@ -483,6 +495,8 @@ class ArchiveApp:
         self.selections[self.mode] = [p for i, p in enumerate(self.selections[self.mode])
                                       if i not in selected]
         self.refresh_tree()
+        if 0 in selected:
+            self.suggest_name()
 
     def clear_list(self):
         if self.mode == "photos":
@@ -511,8 +525,29 @@ class ArchiveApp:
         self.output_entry.configure(state="disabled" if value else "normal")
         self.cancel_button.configure(state="normal" if value else "disabled")
         self.refresh_format()
+        self.update_inspector_state()
         self.photo_panel.set_busy(value)
         self.update_start_state()
+
+    def inspector_path(self):
+        if self.busy or self.mode not in ("extract", "convert"):
+            return None
+        paths = self.selections[self.mode]
+        selected = self.tree.selection()
+        if len(selected) == 1:
+            return paths[int(selected[0])]
+        if len(paths) == 1:
+            return paths[0]
+        return None
+
+    def update_inspector_state(self):
+        self.inspect_button.configure(state="normal" if self.inspector_path() else "disabled")
+
+    def inspect_selected(self):
+        path = self.inspector_path()
+        if path:
+            from archive_inspector import show_archive_inspector
+            show_archive_inspector(self.root, path)
 
     def update_start_state(self):
         available = bool(self.selections[self.mode])
@@ -534,16 +569,18 @@ class ArchiveApp:
             messagebox.showinfo("選擇儲存位置", "請選擇輸出資料夾。", parent=self.root)
             return
         mode, output, name, fmt = self.mode, self.output.get(), self.name.get(), self.format.get()
+        batch = mode in ("extract", "convert") and len(paths) > 1
         if mode != "extract":
             try:
-                engine.archive_name(name, fmt)
+                engine.archive_name("batch" if batch else name, fmt)
             except engine.ArchiveError as exc:
                 messagebox.showerror("檔名無效", str(exc), parent=self.root)
                 return
         level = 1 if self.level.get().startswith("快速") else 9 if self.level.get().startswith("最小") else 6
         self.cancel.clear()
         self.last_result = None
-        self.open_button.configure(state="disabled")
+        self.mode_results[mode] = None
+        self.update_result_buttons()
         self.progress["value"] = 0
         self.percent.configure(text="0%")
         self.status.configure(text="正在檢查來源檔案…", fg=INK)
@@ -553,9 +590,23 @@ class ArchiveApp:
         def progress(fraction, current, done, total):
             self.events.put(("progress", (fraction, current, done, total)))
 
+        def request_password(source, message):
+            response = queue.Queue(maxsize=1)
+            self.events.put(("batch_password", (source, message, response)))
+            while True:
+                engine.check_cancel(self.cancel)
+                try:
+                    return response.get(timeout=.1)
+                except queue.Empty:
+                    pass
+
         def worker():
             try:
-                if mode == "compress":
+                if batch:
+                    result = run_batch(paths, output, mode, fmt, level,
+                                       progress=lambda item: self.events.put(("batch_progress", item)),
+                                       request_password=request_password, cancel=self.cancel)
+                elif mode == "compress":
                     result = engine.compress(paths, output, name, fmt, level, progress, self.cancel)
                 elif mode == "convert":
                     result = engine.convert(paths[0], output, name, fmt, level, progress, self.cancel, password=password)
@@ -581,34 +632,46 @@ class ArchiveApp:
                 break
             if event.startswith("photo_"):
                 self.photo_panel.handle_event(event, data)
-            elif event == "progress":
-                latest = data
+            elif event in ("progress", "batch_progress"):
+                latest = (event, data)
             else:
                 terminal = (event, data)
         if latest:
-            fraction, current, done, total = latest
+            event, data = latest
+            if event == "batch_progress":
+                fraction = data.fraction
+                title = "處理中 %d / %d · %s" % (data.index, data.count, self.short_label(data.source.name))
+                detail = self.short_label(data.current) + (" · " if data.current else "")
+                detail += readable_size(data.done) + " / " + readable_size(data.total) if data.total else ""
+            else:
+                fraction, current, done, total = data
+                title = "正在處理：" + self.short_label(current)
+                detail = readable_size(done) + " / " + readable_size(total)
             self.progress["value"] = fraction * 100
             self.percent.configure(text=str(int(fraction * 100)) + "%")
-            self.status.configure(text="正在處理：" + (current[:42] + "…" if len(current) > 42 else current))
-            self.detail.configure(text=readable_size(done) + " / " + readable_size(total))
+            self.status.configure(text=title)
+            self.detail.configure(text=detail)
         if terminal:
             event, data = terminal
-            self.set_busy(False)
+            if event != "batch_password":
+                self.set_busy(False)
             if event == "done":
                 self.last_result = data
                 self.mode_results[self.mode] = data
-                self.progress["value"] = 100
-                self.percent.configure(text="100%")
-                self.status.configure(text="完成！已處理 " + str(data.files) + " 個檔案", fg="#26846a")
-                info = readable_size(data.output_bytes) + " · %.1f 秒" % data.seconds
-                if self.mode != "extract" and data.original_bytes:
-                    saving = (1 - data.output_bytes / data.original_bytes) * 100
-                    info += (" · 減少 %.1f%%" % saving if saving >= 0 else
-                             " · 此內容壓縮後未縮小")
-                self.detail.configure(text=data.path.name + "   /   " + info)
-                self.open_button.configure(state="normal")
-                if self.mode == "photos":
-                    self.photo_panel.finish(data)
+                if isinstance(data, BatchResult):
+                    self.show_batch_summary(data)
+                else:
+                    self.show_single_summary(data)
+                self.update_result_buttons()
+            elif event == "batch_password":
+                source, reason, response = data
+                value = None
+                if not self.cancel.is_set():
+                    self.status.configure(text="等待 RAR 密碼 · " + self.short_label(source.name), fg=INK)
+                    value = simpledialog.askstring(
+                        "RAR 密碼", source.name + "\n\n" + reason + "\n取消會跳過此壓縮包。",
+                        show="●", parent=self.root)
+                response.put_nowait(value)
             elif event == "password_required":
                 self.status.configure(text="這個 RAR 需要密碼", fg=INK)
                 value = simpledialog.askstring("RAR 密碼", data + "\n密碼只用於本次工作，不會儲存。",
@@ -619,13 +682,64 @@ class ArchiveApp:
                 else:
                     self.start(password=value)
             else:
-                self.status.configure(text="工作已取消" if event == "cancelled" else "無法完成", fg=MUTED if event == "cancelled" else "#b64c58")
+                self.status.configure(text="工作已取消" if event == "cancelled" else "無法完成",
+                                      fg=MUTED if event == "cancelled" else DANGER)
                 self.detail.configure(text="原始檔案已保留。請查看訊息中的原因與未完成檔案位置。")
                 if event == "cancelled":
                     messagebox.showinfo("工作已取消", data, parent=self.root)
                 else:
                     messagebox.showerror("無法完成", data, parent=self.root)
         self.poll_job = self.root.after(80, self.poll)
+
+    @staticmethod
+    def short_label(text):
+        return text[:42] + "…" if len(text) > 42 else text
+
+    def show_single_summary(self, data):
+        self.progress["value"] = 100
+        self.percent.configure(text="100%")
+        self.status.configure(text="完成！已處理 " + str(data.files) + " 個檔案", fg=SUCCESS)
+        info = readable_size(data.output_bytes) + " · %.1f 秒" % data.seconds
+        if self.mode != "extract" and data.original_bytes:
+            saving = (1 - data.output_bytes / data.original_bytes) * 100
+            info += (" · 減少 %.1f%%" % saving if saving >= 0 else " · 此內容壓縮後未縮小")
+        self.detail.configure(text=data.path.name + "   /   " + info)
+        if self.mode == "photos":
+            self.photo_panel.finish(data)
+
+    def show_batch_summary(self, result):
+        title = "已取消" if result.cancelled else "批次處理結束"
+        title += " · %d 個完成" % result.completed
+        if result.failures:
+            title += " · %d 個失敗" % result.failures
+        if result.skipped:
+            title += " · %d 個跳過" % result.skipped
+        color = MUTED if result.cancelled else DANGER if result.failures else SUCCESS
+        self.status.configure(text=title, fg=color)
+        if not result.cancelled:
+            self.progress["value"] = 100
+        self.percent.configure(text="已取消" if result.cancelled else "100%")
+        self.detail.configure(text="使用「查看結果」檢查每個壓縮包的輸出位置或失敗原因。")
+
+    def update_result_buttons(self):
+        result = self.last_result
+        batch = isinstance(result, BatchResult)
+        has_output = result is not None and (not batch or result.completed > 0)
+        self.open_button.configure(state="normal" if has_output else "disabled")
+        if self.mode == "photos" or batch:
+            self.result_button.pack(side="left", padx=(self.px(8), 0))
+            available = batch or self.photo_panel.result is not None
+            self.result_button.configure(text="查看逐張結果" if self.mode == "photos" else "查看結果",
+                                         state="normal" if available else "disabled")
+        else:
+            self.result_button.pack_forget()
+
+    def show_results(self):
+        if self.mode == "photos":
+            self.photo_panel.show_results()
+        elif isinstance(self.last_result, BatchResult):
+            from archive_batch_view import show_batch_results
+            show_batch_results(self, self.last_result)
 
     def cancel_work(self):
         self.cancel.set()
@@ -670,11 +784,10 @@ def parse_launch(arguments=None):
     args = parser.parse_args(arguments)
     mode = "photos" if args.photos else "convert" if args.convert else "extract" if args.extract else "compress"
     if not any((args.compress, args.extract, args.convert, args.photos)) and args.paths:
-        if all(Path(value).is_file() and Path(value).suffix.lower() in photos.EXTENSIONS for value in args.paths):
+        paths = [Path(value) for value in args.paths]
+        if all(path.is_file() and path.suffix.lower() in photos.EXTENSIONS for path in paths):
             mode = "photos"
-    if not any((args.compress, args.extract, args.convert, args.photos)) and len(args.paths) == 1:
-        path = Path(args.paths[0])
-        if path.is_file() and path.name.lower().endswith(engine.READ_SUFFIXES):
+        elif all(path.is_file() and path.name.lower().endswith(engine.READ_SUFFIXES) for path in paths):
             mode = "extract"
     return args, (mode, args.paths)
 
@@ -730,6 +843,12 @@ def main():
                   "failures": getattr(app.last_result, "failures", 0),
                   "codecs": list(photos.available_formats()),
                   "rar_header_crypto": bool(rarfile._have_crypto)}
+        if isinstance(app.last_result, BatchResult):
+            report["batch_items"] = [
+                {"source": str(item.source), "status": item.status,
+                 "output": str(item.output) if item.output else None, "message": item.message}
+                for item in app.last_result.items
+            ]
         Path(args.diagnostic).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         app.close()
         return

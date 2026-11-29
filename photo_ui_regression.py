@@ -8,6 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from archive_studio import ArchiveApp, enable_dpi_awareness
+from photo_panel import QUALITY_MODE, TARGET_MODE
 
 enable_dpi_awareness()
 base = Path(__file__).parent / ".test-runs" / ("photo-ui-" + str(time.time_ns()))
@@ -15,8 +16,10 @@ base.mkdir(parents=True)
 album = base / "中文相簿"
 album.mkdir()
 for name, color in (("photo & space.png", "red"), ("第二張.png", "blue")):
+    exif = Image.Exif()
+    exif[270] = "Sample photo metadata." * 120
     with Image.new("RGB", (240, 120), color) as image:
-        image.save(album / name)
+        image.save(album / name, exif=exif)
 (album / "壞檔.jpg").write_bytes(b"not an image")
 (album / "notes.txt").write_text("not a photo", encoding="utf-8")
 reports = []
@@ -36,7 +39,8 @@ def layout(root, app, case):
     panel = app.photo_panel
     controls = [app.brand, *app.nav.values(), app.start_button, app.result_button,
                 app.open_button, panel.tree, panel.canvas, panel.preset_combo, panel.format_combo,
-                panel.quality_slider, panel.resize_combo, panel.background_combo, panel.output_entry,
+                panel.compression_combo, panel.target_entry if panel.target_active() else panel.quality_slider,
+                panel.resize_combo, panel.background_combo, panel.output_entry,
                 panel.add_button, panel.folder_button, panel.remove_button, panel.clear_button,
                 panel.metadata_button, panel.browse_button, panel.zoom_button]
     for widget in controls:
@@ -89,6 +93,22 @@ for scale in (1.0, 1.5, 2.0):
     layout(root, app, "%s-default" % scale)
     root.geometry("%dx%d" % root.minsize())
     layout(root, app, "%s-minimum" % scale)
+    panel.compression_combo.current(1)
+    panel.compression_combo.event_generate("<<ComboboxSelected>>")
+    panel.target_kb.set("1")
+    panel.metadata.set(True)
+    panel.refresh_options()
+    assert panel.options().target_kb == 1
+    panel.format.set("PNG")
+    panel.refresh_options()
+    assert panel.options().target_kb == 0
+    panel.format.set("JPG")
+    panel.refresh_options()
+    assert panel.options().target_kb == 1
+    layout(root, app, "%s-minimum-target-size" % scale)
+    wait(root, lambda: panel.preview_data is not None and panel.preview_data.exceeded_target,
+         "target-size preview timed out")
+    assert "超過目標" in panel.preview_info.cget("text")
     root.state("zoomed")
     layout(root, app, "%s-maximized" % scale)
     panel.output.set(str(base / ("out-" + str(scale))))
@@ -98,10 +118,12 @@ for scale in (1.0, 1.5, 2.0):
     wait(root, lambda: not app.busy, "photo batch timed out")
     assert panel.result.files == 2, panel.result
     assert panel.result.failures == 1
+    assert panel.result.above_target == 2
     assert "失敗" in app.status.cget("text")
     assert str(app.result_button.cget("state")) == "normal"
     assert str(app.open_button.cget("state")) == "normal"
     assert any(panel.tree.item(i, "values")[2] == "失敗" for i in panel.tree.get_children())
+    assert any(panel.tree.item(i, "values")[2].startswith("超過目標") for i in panel.tree.get_children())
     panel.show_results()
     root.update()
     result_windows = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)]
@@ -113,8 +135,11 @@ for scale in (1.0, 1.5, 2.0):
     panel.quality.set(84)
     panel.save_preferences()
     panel.quality.set(40)
+    panel.compression_mode.set(QUALITY_MODE)
+    panel.target_kb.set("500")
     panel._load_preferences()
     assert panel.quality.get() == 84
+    assert panel.compression_mode.get() == TARGET_MODE and panel.target_kb.get() == "1"
     panel.tree.selection_set(panel.tree.get_children())
     panel.remove_selected()
     assert not panel.sources
@@ -125,4 +150,4 @@ for scale in (1.0, 1.5, 2.0):
 
 (base / "layout-report.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
 print(json.dumps(reports, indent=2))
-print("Photo UI: preview, presets, mixed-success batch, results, preferences, queue removal, DPI: OK")
+print("Photo UI: preview, target size, presets, mixed-success batch, results, preferences, queue removal, DPI: OK")
