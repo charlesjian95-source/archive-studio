@@ -338,7 +338,7 @@ class ArchiveApp:
             self.archive_settings.grid_remove()
             self.photo_panel.frame.grid(row=2, column=0, rowspan=2, sticky="nsew")
             self.status.configure(text="加入照片後，選取一張即可預覽。", fg=INK)
-            self.detail.configure(text="HEIC／HEIF、JPG、PNG、WebP、AVIF、TIFF、BMP。")
+            self.detail.configure(text="批次轉換照片，或依清單順序合併成一份 PDF。")
             self.photo_panel.schedule_preview()
             self.update_start_state()
             return
@@ -553,6 +553,7 @@ class ArchiveApp:
         available = bool(self.selections[self.mode])
         if self.mode == "photos":
             available = bool(self.photo_panel.sources) and not self.photo_panel.loading
+            self.photo_panel.update_action()
         self.start_button.configure(state="normal" if available and not self.busy else "disabled")
 
     def start(self, password=None):
@@ -729,7 +730,7 @@ class ArchiveApp:
         if self.mode == "photos" or batch:
             self.result_button.pack(side="left", padx=(self.px(8), 0))
             available = batch or self.photo_panel.result is not None
-            self.result_button.configure(text="查看逐張結果" if self.mode == "photos" else "查看結果",
+            self.result_button.configure(text=self.photo_panel.result_action_label() if self.mode == "photos" else "查看結果",
                                          state="normal" if available else "disabled")
         else:
             self.result_button.pack_forget()
@@ -780,6 +781,7 @@ def parse_launch(arguments=None):
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--diagnostic", metavar="REPORT")
     parser.add_argument("--diagnostic-run", action="store_true")
+    parser.add_argument("--diagnostic-pdf", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(arguments)
     mode = "photos" if args.photos else "convert" if args.convert else "extract" if args.extract else "compress"
@@ -789,6 +791,8 @@ def parse_launch(arguments=None):
             mode = "photos"
         elif all(path.is_file() and path.name.lower().endswith(engine.READ_SUFFIXES) for path in paths):
             mode = "extract"
+    if args.diagnostic_pdf and not (args.diagnostic and args.diagnostic_run and mode == "photos"):
+        parser.error("--diagnostic-pdf requires a photo run with --diagnostic and --diagnostic-run")
     return args, (mode, args.paths)
 
 
@@ -828,6 +832,10 @@ def main():
         if args.diagnostic_run:
             if app.mode == "photos":
                 app.photo_panel.output.set(str(Path(args.diagnostic).parent / "converted"))
+                if args.diagnostic_pdf:
+                    from photo_panel import PDF_FORMAT
+                    app.photo_panel.format.set(PDF_FORMAT)
+                    app.photo_panel.refresh_options()
             app.start()
             while app.busy and time.monotonic() < deadline:
                 root.update()

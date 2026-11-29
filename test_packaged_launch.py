@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 import archive_engine as engine
-from PIL import Image
+from PIL import Image, ImageDraw
 import photo_engine
 
 base = Path(__file__).parent
@@ -44,6 +44,33 @@ assert "AVIF" in data["codecs"], data
 with Image.open(next(Path(data["result"]).glob("*.jpg"))) as converted:
     assert converted.size == (120, 80)
 print("Packaged EXE: real HEIC -> JPEG conversion OK")
+
+wide = folder / "30 橫向透明.png"
+with Image.new("RGBA", (600, 320), (0, 0, 0, 0)) as image:
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((110, 55, 490, 265), fill="#176447")
+    draw.rectangle((145, 90, 225, 230), fill="#f3ae3d")
+    image.save(wide)
+rotated = folder / "10 依EXIF轉直向.jpg"
+with Image.new("RGB", (600, 360), "#553570") as image:
+    ImageDraw.Draw(image).rectangle((0, 0, 299, 359), fill="#e8bf54")
+    exif = image.getexif()
+    exif[274] = 6
+    image.save(rotated, exif=exif.tobytes(), quality=92)
+report = folder / "photos-to-pdf.json"
+completed = subprocess.run(
+    [exe, "--diagnostic", str(report), "--diagnostic-run", "--diagnostic-pdf",
+     "--photos", "--", str(wide), str(rotated), str(photo)],
+    timeout=35, creationflags=subprocess.CREATE_NO_WINDOW,
+)
+assert completed.returncode == 0
+data = json.loads(report.read_text(encoding="utf-8"))
+assert data["mode"] == "photos" and data["files"] == 3 and data["result"], data
+pdf = Path(data["result"])
+assert pdf.suffix.lower() == ".pdf" and pdf.read_bytes().startswith(b"%PDF-")
+assert [row[0] for row in data["rows"]] == [wide.name, rotated.name, photo.name], data
+print("Packaged EXE: three mixed-format photos in one PDF")
+
 rar = folder / "中文 RAR 壓縮包.rar"
 rar.write_bytes((base / "testdata" / "rar" / "rar5-solid.rar").read_bytes())
 for mode, flags in (("extract", []), ("convert", ["--convert"])):

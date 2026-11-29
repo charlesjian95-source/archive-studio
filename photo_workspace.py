@@ -7,6 +7,7 @@ import photo_engine as photos
 
 
 def build_workspace(self):
+    from photo_panel import PDF_FORMAT, PDF_MARGINS, PDF_ORIENTATIONS, PDF_PAGE_SIZES
     from photo_panel import PRESETS, QUALITY_MODE, SIZES, TARGET_MODE
     app, p = self.app, self.app.px
     self.frame.grid_columnconfigure(0, weight=3, minsize=p(440))
@@ -37,9 +38,11 @@ def build_workspace(self):
 
     queue_frame = tk.Frame(queue, bg=queue.cget("bg"))
     queue_frame.grid(row=2,column=0,sticky="nsew",padx=p(10))
-    self.tree = ttk.Treeview(queue_frame,columns=("name","bytes","status"),show="headings",height=5,selectmode="extended")
-    for key,title in (("name","照片名稱"),("bytes","原始大小"),("status","狀態")):
+    self.tree = ttk.Treeview(queue_frame,columns=("name","bytes","status","page"),
+        displaycolumns=("name","bytes","status"),show="headings",height=5,selectmode="extended")
+    for key,title in (("page","頁序"),("name","照片名稱"),("bytes","原始大小"),("status","狀態")):
         self.tree.heading(key,text=title,anchor="w")
+    self.tree.column("page",width=p(52),minwidth=p(52),stretch=False,anchor="center")
     self.tree.column("name",width=p(250),minwidth=p(100))
     self.tree.column("bytes",width=p(80),minwidth=p(65),stretch=False)
     self.tree.column("status",width=p(105),minwidth=p(80),stretch=False)
@@ -51,17 +54,28 @@ def build_workspace(self):
     self.tree.configure(yscrollcommand=scroll.set)
     self.tree.pack(side="left",fill="both",expand=True)
     scroll.pack(side="right",fill="y")
-    self.tree.bind("<<TreeviewSelect>>",lambda event:self.schedule_preview())
+    self.tree.bind("<<TreeviewSelect>>",self.selection_changed)
     self.tree.bind("<Delete>",lambda event:self.remove_selected())
     self.tree.bind("<Control-a>",self.select_all)
+    self.tree.bind("<Alt-Up>", lambda event: self.move_selected(-1))
+    self.tree.bind("<Alt-Down>", lambda event: self.move_selected(1))
     self.empty = tk.Label(queue_frame,text="拖入照片，開始轉檔\n或使用上方按鈕加入",image=app.visuals.icon("photos",38,EMPTY_INK),
         compound="top",bg=queue_frame.cget("bg"),fg=MUTED,font=app.font(13),justify="center",pady=p(7))
     self.empty.place(relx=.5,rely=.6,anchor="center")
     def size_empty(event=None):
         self.empty.configure(image="" if queue_frame.winfo_height()<p(150) else app.visuals.icon("photos",38,EMPTY_INK))
     queue_frame.bind("<Configure>",size_empty)
-    self.count = self.label(queue,"尚未加入照片",11,color=MUTED)
-    self.count.grid(row=3,column=0,sticky="ew",padx=p(10),pady=(p(7),p(5)))
+    self.queue_footer = tk.Frame(queue, bg=queue.cget("bg"))
+    self.queue_footer.grid(row=3,column=0,sticky="ew",padx=p(10),pady=(p(7),p(5)))
+    self.count = self.label(self.queue_footer,"尚未加入照片",11,color=MUTED)
+    self.count.pack(side="left")
+    self.order_controls = tk.Frame(self.queue_footer, bg=queue.cget("bg"))
+    self.move_up = ttk.Button(self.order_controls, text="上移", style="Small.TButton",
+        command=lambda: self.move_selected(-1))
+    self.move_up.pack(side="left", padx=(0,p(5)))
+    self.move_down = ttk.Button(self.order_controls, text="下移", style="Small.TButton",
+        command=lambda: self.move_selected(1))
+    self.move_down.pack(side="left")
 
     settings_card = Card(self.frame,p)
     settings_card.grid(row=1,column=0,sticky="ew",pady=(0,p(10)))
@@ -78,9 +92,12 @@ def build_workspace(self):
     fields.grid(row=1,column=0,sticky="ew",padx=p(10))
     fields.grid_columnconfigure(0,weight=1,uniform="fields")
     fields.grid_columnconfigure(1,weight=1,uniform="fields")
-    for row,col,title in ((0,0,"輸出格式"),(2,0,"最長邊（保持比例）"),(2,1,"透明區域背景")):
-        self.label(fields,title,11,color=MUTED).grid(row=row,column=col,sticky="w",pady=(p(7) if row else 0,p(4)))
-    self.format_combo = ttk.Combobox(fields,textvariable=self.format,values=photos.available_formats(),
+    self.label(fields,"輸出格式",11,color=MUTED).grid(row=0,column=0,sticky="w",pady=(0,p(4)))
+    self.resize_label = self.label(fields,"最長邊（保持比例）",11,color=MUTED)
+    self.resize_label.grid(row=2,column=0,sticky="w",pady=(p(7),p(4)))
+    self.background_label = self.label(fields,"透明區域背景",11,color=MUTED)
+    self.background_label.grid(row=2,column=1,sticky="w",pady=(p(7),p(4)))
+    self.format_combo = ttk.Combobox(fields,textvariable=self.format,values=(*photos.available_formats(), PDF_FORMAT),
         state="readonly",width=8,font=app.font(13))
     self.format_combo.grid(row=1,column=0,sticky="ew",padx=(0,p(10)))
     self.format_combo.bind("<<ComboboxSelected>>",lambda event:self.refresh_options())
@@ -105,6 +122,24 @@ def build_workspace(self):
     self.target_entry = ttk.Entry(self.target_frame, textvariable=self.target_kb, width=6, font=app.font(13))
     self.target_entry.grid(row=0, column=1, sticky="ew", padx=p(5))
     self.label(self.target_frame, "KB", 11, color=MUTED).grid(row=0, column=2)
+    self.pdf_name_label = self.label(fields, "PDF 檔名", 11, color=MUTED)
+    self.pdf_name_label.grid(row=0, column=1, sticky="w", pady=(0, p(4)))
+    self.pdf_name_entry = ttk.Entry(fields, textvariable=self.pdf_name, width=12, font=app.font(13))
+    self.pdf_name_entry.grid(row=1, column=1, sticky="ew")
+    self.pdf_page_controls = tk.Frame(fields, bg=fields.cget("bg"))
+    self.pdf_page_controls.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(p(7),p(6)))
+    for col, (label, variable, choices, attribute) in enumerate((
+            ("頁面大小", self.pdf_page_size, PDF_PAGE_SIZES, "pdf_page_size_combo"),
+            ("頁面方向", self.pdf_orientation, PDF_ORIENTATIONS, "pdf_orientation_combo"),
+            ("邊距", self.pdf_margin, PDF_MARGINS, "pdf_margin_combo"))):
+        self.pdf_page_controls.columnconfigure(col, weight=1, uniform="pdf")
+        self.label(self.pdf_page_controls, label, 11, color=MUTED).grid(
+            row=0, column=col, sticky="w", pady=(0,p(4)))
+        combo = ttk.Combobox(self.pdf_page_controls, textvariable=variable, values=tuple(choices),
+            state="readonly", width=8, font=app.font(13))
+        combo.grid(row=1, column=col, sticky="ew", padx=(0,p(9) if col < 2 else 0))
+        combo.bind("<<ComboboxSelected>>", lambda event: self.refresh_options())
+        setattr(self, attribute, combo)
     self.resize_combo = ttk.Combobox(fields,textvariable=self.resize,values=SIZES,state="readonly",width=16,font=app.font(13))
     self.resize_combo.grid(row=3,column=0,sticky="ew",padx=(0,p(10)))
     self.resize_combo.bind("<<ComboboxSelected>>",lambda event:self.refresh_options())
@@ -112,7 +147,7 @@ def build_workspace(self):
         state="readonly",width=12,font=app.font(13))
     self.background_combo.grid(row=3,column=1,sticky="ew")
     self.background_combo.bind("<<ComboboxSelected>>",lambda event:self.refresh_options())
-    extras = tk.Frame(settings, bg=settings.cget("bg"))
+    self.extras = extras = tk.Frame(settings, bg=settings.cget("bg"))
     extras.grid(row=2,column=0,sticky="ew",padx=p(10),pady=(p(7),p(6)))
     self.metadata_button = ttk.Checkbutton(extras,text="保留拍攝資訊（含位置）",variable=self.metadata,command=self.refresh_options)
     self.metadata_button.pack(side="left")

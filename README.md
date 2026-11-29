@@ -1,6 +1,6 @@
 # Archive Studio 檔案工具
 
-Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次解壓或轉換 ZIP／RAR／TAR，以及批次轉檔與縮小照片。繁體中文介面，所有檔案在本機處理。
+Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次處理 ZIP／RAR／TAR、批次轉換照片，以及將多張照片合併成一份 PDF。繁體中文介面，所有檔案在本機處理。
 
 [下載 Windows 可攜版](https://github.com/charlesjian95-source/archive-studio/releases/latest) · [原始碼](https://github.com/charlesjian95-source/archive-studio)
 
@@ -11,6 +11,17 @@ Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次解壓或轉�
 3. 要從開始功能表或檔案右鍵開啟，在新版視窗點「Windows 整合」一次，就會建立或更新捷徑。
 
 從原始碼下載的專案請依下方「從原始碼執行與打包」操作。本機最新建置路徑記錄在 `dist\latest.json`。
+
+## 1.6 照片合併成 PDF
+
+1. 開啟「照片轉檔」並加入照片。JPG、PNG、HEIC 等支援的格式可以混合使用。
+2. 將輸出格式選成「PDF（合併）」。選取清單中的照片，使用「上移」或「下移」調整頁序。
+3. 設定檔名、儲存位置和版面。紙張可選 A4、Letter 或符合照片，方向可選自動、直向或橫向，邊距可選無、窄或寬。選一張照片即可預覽該頁。
+4. 按「合併成 PDF」。每張照片會按清單順序放在一頁，完成後可直接開啟 PDF。
+
+照片會依拍攝方向校正，等比例放入頁面，透明區域使用白底。「符合照片」依每張照片的比例建立頁面，方向隨照片調整。為控制 PDF 大小，嵌入的照片最長邊上限為 3,508 像素。遇到損壞或無法讀取的照片，會指出檔名並停止輸出，以免成品缺頁。同名 PDF 自動編號，原始照片保留。
+
+版面設定參考 [iLovePDF 圖片轉 PDF](https://www.ilovepdf.com/jpg_to_pdf)。
 
 ## 1.5 批次處理、內容檢查與新配色
 
@@ -67,7 +78,7 @@ Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次解壓或轉�
 - 開始功能表新增「Archive Studio 照片轉檔」，可直接搜尋「照片轉檔」。
 
 單批最多 10,000 張照片；單張最多 6,000 萬像素。
-本功能處理單張、標準 8 位元照片；動畫 GIF/WebP、連拍多張 HEIF 與多頁 TIFF 會顯示失敗原因，不會靜默只保留第一張。RAW、SVG、PDF 不在照片轉檔範圍。
+本功能處理單張、標準 8 位元照片。動畫 GIF/WebP、連拍多張 HEIF 與多頁 TIFF 會顯示失敗原因。照片轉檔的來源限支援的圖片格式，PDF 可作為合併輸出。
 若保留 EXIF，JPG、PNG、WebP、AVIF、TIFF 可保存支援的拍攝資訊；BMP 不支援這項資訊。
 品質調整適用 JPG/WebP/AVIF；PNG/TIFF 使用無損壓縮，BMP 為未壓縮輸出。
 
@@ -135,7 +146,7 @@ py -3.10 -m venv .venv
 測試（介面測試需要可開啟視窗的 Windows 環境）：
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_archive_engine test_archive_batch test_archive_inspection test_rar_support test_launch test_photo_engine
+.\.venv\Scripts\python.exe -m unittest -v test_archive_engine test_archive_batch test_archive_inspection test_rar_support test_launch test_photo_engine test_photo_pdf
 .\.venv\Scripts\python.exe layout_regression.py
 .\.venv\Scripts\python.exe gui_smoke_test.py
 .\.venv\Scripts\python.exe archive_batch_ui_regression.py

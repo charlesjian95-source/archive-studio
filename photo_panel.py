@@ -10,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 import photo_engine as photos
-from archive_engine import ArchiveError, Cancelled
+from archive_engine import ArchiveError, Cancelled, Result
 from visual_theme import BG, CHECKER, DANGER, EMPTY_INK, INK, MUTED, STAGE, SUCCESS, WARNING
 
 PRESETS = {
@@ -23,6 +23,10 @@ PRESETS = {
 SIZES = ("保留原尺寸", "3840 px", "2560 px", "1920 px", "1600 px", "1280 px", "自訂長邊")
 QUALITY_MODE = "固定品質"
 TARGET_MODE = "目標檔案大小"
+PDF_FORMAT = "PDF（合併）"
+PDF_PAGE_SIZES = {"A4": "a4", "Letter": "letter", "符合照片": "fit"}
+PDF_ORIENTATIONS = {"自動": "auto", "直向": "portrait", "橫向": "landscape"}
+PDF_MARGINS = {"無": "none", "窄": "small", "寬": "large"}
 
 
 def size_text(value):
@@ -58,8 +62,15 @@ class PhotoPanel:
         self.preferences = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "ArchiveStudio" / "photo-preferences.json"
         self.last_folder = str(Path.home() / "Pictures")
         self.output_chosen = False
+        self.compact = False
+        self.preview_is_pdf = None
         self.preset = tk.StringVar(value="通用 JPG · 高畫質")
         self.format = tk.StringVar(value="JPG")
+        self.pdf_name = tk.StringVar(value="照片合併")
+        self.pdf_page_size = tk.StringVar(value="A4")
+        self.pdf_orientation = tk.StringVar(value="自動")
+        self.pdf_fit_orientation = tk.StringVar(value="依照片")
+        self.pdf_margin = tk.StringVar(value="窄")
         self.quality = tk.DoubleVar(value=90)
         self.compression_mode = tk.StringVar(value=QUALITY_MODE)
         self.target_kb = tk.StringVar(value="500")
@@ -80,8 +91,14 @@ class PhotoPanel:
             return
         try:
             data = json.loads(self.preferences.read_text(encoding="utf-8"))
-            if data.get("format") in photos.available_formats():
+            if data.get("format") in (*photos.available_formats(), PDF_FORMAT):
                 self.format.set(data["format"])
+            for key, variable, choices in (
+                    ("pdf_page_size", self.pdf_page_size, PDF_PAGE_SIZES),
+                    ("pdf_orientation", self.pdf_orientation, PDF_ORIENTATIONS),
+                    ("pdf_margin", self.pdf_margin, PDF_MARGINS)):
+                if data.get(key) in choices:
+                    variable.set(data[key])
             quality = data.get("quality", 90)
             if type(quality) is int and 1 <= quality <= 100:
                 self.quality.set(quality)
@@ -118,7 +135,9 @@ class PhotoPanel:
                 "compression_mode": self.compression_mode.get(), "target_kb": target,
                 "resize": self.resize.get(), "custom_edge": self.custom_edge.get(),
                 "metadata": self.metadata.get(), "background": self.background.get(),
-                "last_folder": self.last_folder, "output": self.output.get()}
+                "last_folder": self.last_folder, "output": self.output.get(),
+                "pdf_page_size": self.pdf_page_size.get(), "pdf_orientation": self.pdf_orientation.get(),
+                "pdf_margin": self.pdf_margin.get()}
         try:
             self.preferences.parent.mkdir(parents=True, exist_ok=True)
             self.preferences.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -133,12 +152,46 @@ class PhotoPanel:
         build_workspace(self)
 
     def adapt_layout(self, compact):
-        for widget in (self.queue_titlebar, self.count, self.note):
+        self.compact = compact
+        for widget in (self.queue_titlebar, self.note):
             if compact:
                 widget.grid_remove()
             else:
                 widget.grid()
+        self.refresh_queue_footer()
         self.preview_info.grid()
+
+    def pdf_active(self):
+        return self.format.get() == PDF_FORMAT
+
+    def pdf_options(self):
+        page_size = PDF_PAGE_SIZES[self.pdf_page_size.get()]
+        return {
+            "page_size": page_size,
+            "orientation": "auto" if page_size == "fit" else PDF_ORIENTATIONS[self.pdf_orientation.get()],
+            "margin": PDF_MARGINS[self.pdf_margin.get()],
+        }
+
+    def update_action(self):
+        if self.app.mode == "photos":
+            self.app.start_button.configure(text="合併成 PDF" if self.pdf_active() else "開始照片轉檔")
+            self.app.result_button.configure(text=self.result_action_label())
+
+    def result_action_label(self):
+        if isinstance(self.result, Result) or (self.result is None and self.pdf_active()):
+            return "開啟 PDF"
+        return "查看逐張結果"
+
+    def refresh_queue_footer(self):
+        if self.pdf_active():
+            self.order_controls.pack(side="right")
+            self.queue_footer.grid()
+        else:
+            self.order_controls.pack_forget()
+            if self.compact:
+                self.queue_footer.grid_remove()
+            else:
+                self.queue_footer.grid()
 
     def options(self):
         value = self.resize.get()
@@ -186,6 +239,44 @@ class PhotoPanel:
     def refresh_options(self, mark_custom=True):
         if mark_custom:
             self.preset.set("自訂")
+        pdf = self.pdf_active()
+        if self.preview_is_pdf != pdf:
+            self.preview_is_pdf = pdf
+            self.clear_preview()
+            self.preview_info.configure(
+                text="選取一張照片，查看 PDF 頁面。" if pdf else "選取一張照片，查看轉檔效果。",
+                fg=MUTED)
+            self.render_preview()
+        self.tree.configure(displaycolumns=("page", "name", "bytes", "status") if pdf else
+                            ("name", "bytes", "status"))
+        self.after_button.configure(text="PDF 頁面" if pdf else "轉檔結果")
+        self.refresh_queue_footer()
+        self.update_order_controls()
+        self.update_action()
+
+        photo_controls = (self.resize_label, self.resize_combo, self.background_label,
+                          self.background_combo, self.extras)
+        pdf_controls = (self.pdf_name_label, self.pdf_name_entry, self.pdf_page_controls)
+        if pdf:
+            for widget in (*photo_controls, self.lossless_label, self.compression_combo,
+                           self.quality_frame, self.target_frame):
+                widget.grid_remove()
+            for widget in pdf_controls:
+                widget.grid()
+            self.pdf_name_entry.configure(state="disabled" if self.app.busy else "normal")
+            for widget in (self.pdf_page_size_combo, self.pdf_margin_combo):
+                widget.configure(state="disabled" if self.app.busy else "readonly")
+            fitted = self.pdf_options()["page_size"] == "fit"
+            self.pdf_orientation_combo.configure(
+                textvariable=self.pdf_fit_orientation if fitted else self.pdf_orientation,
+                state="disabled" if fitted or self.app.busy else "readonly")
+            self.note.configure(text="依清單順序合併，每張照片一頁。")
+            self.schedule_preview()
+            return
+        for widget in pdf_controls:
+            widget.grid_remove()
+        for widget in photo_controls:
+            widget.grid()
         lossy = self.format.get() in photos.LOSSY_FORMATS
         target_active = self.target_active()
         self.compression_combo.configure(state="readonly" if lossy and not self.app.busy else "disabled")
@@ -244,6 +335,7 @@ class PhotoPanel:
         self.add_button.configure(state="disabled")
         self.folder_button.configure(state="disabled")
         self.count.configure(text="正在尋找照片…")
+        self.update_order_controls()
         inputs=list(paths)
         def worker():
             try:
@@ -261,6 +353,7 @@ class PhotoPanel:
             self.add_button.configure(state="normal")
             self.folder_button.configure(state="normal")
             self.app.update_start_state()
+            self.update_order_controls()
         if event=="photo_added":
             discovery,inputs=data
             known={os.path.normcase(str(s.path)) for s in self.sources}
@@ -292,16 +385,21 @@ class PhotoPanel:
                 if result:
                     result.before.close(); result.after.close()
                 return
-            if self.preview_data:
-                self.preview_data.before.close(); self.preview_data.after.close()
+            self.clear_preview()
             self.preview_data=result
             if error:
                 self.preview_info.configure(text=error, fg=DANGER)
                 self.render_preview()
             else:
-                ow,oh=result.original_size; nw,nh=result.output_size
-                text = "原圖 %d × %d · %s\n輸出 %d × %d · %s" % (
-                    ow, oh, size_text(result.input_bytes), nw, nh, output_size_text(result, approximate=True))
+                ow, oh = result.original_size
+                if self.pdf_active():
+                    selected = self.tree.selection()
+                    page = int(selected[0]) + 1 if selected else 1
+                    text = "第 %d 頁 · %s · 原圖 %d × %d" % (page, self.pdf_page_size.get(), ow, oh)
+                else:
+                    nw, nh = result.output_size
+                    text = "原圖 %d × %d · %s\n輸出 %d × %d · %s" % (
+                        ow, oh, size_text(result.input_bytes), nw, nh, output_size_text(result, approximate=True))
                 self.preview_info.configure(text=text, fg=WARNING if result.exceeded_target else MUTED)
                 self.render_preview()
         elif event=="photo_item":
@@ -314,28 +412,62 @@ class PhotoPanel:
                 self.tree.item(iid,values=values,tags=("above_target" if item.exceeded_target else item.status,))
                 self.tree.see(iid)
 
-    def rebuild(self):
+    def rebuild(self, selected=None):
         self.tree.delete(*self.tree.get_children())
         for index,source in enumerate(self.sources):
             try: size=size_text(source.path.stat().st_size)
             except OSError: size="無法讀取"
-            self.tree.insert("","end",iid=str(index),values=(source.path.name,size,"待處理"),tags=("alternate",) if index%2 else ())
+            self.tree.insert("","end",iid=str(index),values=(source.path.name,size,"待處理",index+1),
+                             tags=("alternate",) if index%2 else ())
         self.app.selections["photos"]=[str(source.path) for source in self.sources]
         self.count.configure(text="%d 張照片"%len(self.sources))
         if self.sources:
             self.empty.place_forget()
-            self.tree.selection_set("0")
+            items = tuple(str(i) for i in sorted(selected)) if selected else ("0",)
+            self.tree.selection_set(items)
+            if selected:
+                self.tree.focus(items[0])
+                self.tree.see(items[0])
             self.schedule_preview()
         else:
             self.empty.place(relx=.5,rely=.6,anchor="center")
             self.preview_version+=1
-            if self.preview_data:
-                self.preview_data.before.close(); self.preview_data.after.close()
-                self.preview_data = None
+            self.clear_preview()
             self.canvas.delete("all")
             self.preview_info.configure(text="選取一張照片即可預覽。", fg=MUTED)
             self.render_preview()
         self.app.update_start_state()
+        self.update_order_controls()
+
+    def selection_changed(self, _event=None):
+        self.update_order_controls()
+        self.schedule_preview()
+
+    def update_order_controls(self):
+        selection = {int(i) for i in self.tree.selection()}
+        enabled = self.pdf_active() and not self.loading and not self.app.busy
+        for step, button in ((-1, self.move_up), (1, self.move_down)):
+            can_move = enabled and any(
+                0 <= index + step < len(self.sources) and index + step not in selection
+                for index in selection
+            )
+            button.configure(state="normal" if can_move else "disabled")
+
+    def move_selected(self, step):
+        if not self.pdf_active() or self.app.busy or self.loading:
+            return
+        selection = {int(i) for i in self.tree.selection()}
+        moved = False
+        for index in sorted(selection, reverse=step > 0):
+            neighbor = index + step
+            if 0 <= neighbor < len(self.sources) and neighbor not in selection:
+                self.sources[index], self.sources[neighbor] = self.sources[neighbor], self.sources[index]
+                selection.remove(index)
+                selection.add(neighbor)
+                moved = True
+        if moved:
+            self.rebuild(selection)
+        return "break"
 
     def remove_selected(self):
         if self.app.busy or self.loading: return
@@ -368,27 +500,38 @@ class PhotoPanel:
         source=self.sources[int(selected[0])].path
         generation=self.preview_version
         cancel=self.preview_cancel
+        pdf = self.pdf_active()
         try:
-            options=self.options()
+            options = self.pdf_options() if pdf else self.options()
         except ArchiveError as exc:
-            if self.preview_data:
-                self.preview_data.before.close()
-                self.preview_data.after.close()
-                self.preview_data = None
+            self.clear_preview()
             self.preview_info.configure(text=str(exc), fg=DANGER)
             self.render_preview()
             return
-        self.preview_info.configure(text="正在計算目標大小的預覽…" if options.target_bytes else
-                                    "正在產生轉檔預覽…", fg=MUTED)
+        if pdf:
+            text = "正在產生 PDF 頁面預覽…"
+        else:
+            text = "正在計算目標大小的預覽…" if options.target_bytes else "正在產生轉檔預覽…"
+        self.preview_info.configure(text=text, fg=MUTED)
         if self.preview_future:
             self.preview_future.cancel()
         def worker():
             try:
-                result=photos.preview(source,options,cancel)
+                if pdf:
+                    from photo_pdf import preview_pdf_page
+                    result = preview_pdf_page(source, **options, cancel=cancel)
+                else:
+                    result = photos.preview(source, options, cancel)
                 self.app.events.put(("photo_preview",(generation,result,None)))
             except Exception as exc:
                 self.app.events.put(("photo_preview",(generation,None,str(exc))))
         self.preview_future=self.executor.submit(worker)
+
+    def clear_preview(self):
+        if self.preview_data:
+            self.preview_data.before.close()
+            self.preview_data.after.close()
+            self.preview_data = None
 
     def render_preview(self):
         if not self.alive: return
@@ -397,7 +540,8 @@ class PhotoPanel:
         if not self.preview_data:
             self.canvas.delete("all")
             self.canvas.create_image(width/2,height/2-self.app.px(18),image=self.app.visuals.icon("photos",50,EMPTY_INK))
-            self.canvas.create_text(width/2,height/2+self.app.px(27),text="選取照片，查看轉檔效果",fill=MUTED,font=self.app.font(12))
+            text = "選取照片，查看 PDF 頁面" if self.pdf_active() else "選取照片，查看轉檔效果"
+            self.canvas.create_text(width/2,height/2+self.app.px(27),text=text,fill=MUTED,font=self.app.font(12))
             return
         image=self.preview_data.before if self.preview_choice.get()=="before" else self.preview_data.after
         thumb=image.copy()
@@ -430,7 +574,8 @@ class PhotoPanel:
         if not self.preview_data:
             return
         win = tk.Toplevel(self.root)
-        win.title("照片預覽 · 原圖與轉檔結果")
+        pdf = self.pdf_active()
+        win.title("照片預覽 · 原圖與 PDF 頁面" if pdf else "照片預覽 · 原圖與轉檔結果")
         p = self.app.px
         width = min(p(1060), self.root.winfo_screenwidth() - p(80))
         height = min(p(700), self.root.winfo_screenheight() - p(100))
@@ -442,7 +587,10 @@ class PhotoPanel:
         data = self.preview_data
         images = [data.before.copy(), data.after.copy()]
         original = "原圖 · %d × %d · %s" % (*data.original_size, size_text(data.input_bytes))
-        converted = "轉檔預覽 · %d × %d · %s" % (*data.output_size, output_size_text(data, approximate=True))
+        if pdf:
+            converted = "PDF 頁面 · " + self.pdf_page_size.get()
+        else:
+            converted = "轉檔預覽 · %d × %d · %s" % (*data.output_size, output_size_text(data, approximate=True))
         canvases = []
         for index, title in enumerate((original, converted)):
             self.label(win, title, 13, bold=True).grid(row=0, column=index, sticky="ew", padx=p(14), pady=p(14))
@@ -467,19 +615,31 @@ class PhotoPanel:
         win.protocol("WM_DELETE_WINDOW", close)
 
     def start(self):
-        if self.loading or not self.sources: return
+        if self.loading or not self.sources:
+            return
+        pdf = self.pdf_active()
+        output = self.output.get()
+        name = self.pdf_name.get()
         try:
-            options=self.options(); options.validate()
-            if not self.output.get().strip(): raise ArchiveError("請選擇照片儲存位置。")
+            if not output.strip():
+                raise ArchiveError("請選擇照片儲存位置。")
+            if pdf:
+                from photo_pdf import export_pdf, pdf_filename
+                name = pdf_filename(name)
+                options = self.pdf_options()
+            else:
+                options = self.options()
+                options.validate()
         except ArchiveError as exc:
             messagebox.showerror("請檢查照片設定",str(exc),parent=self.root); return
-        sources=tuple(self.sources); output=self.output.get()
+        sources = tuple(self.sources)
         self.preview_version += 1
         self.preview_cancel.set()
         if self.preview_future:
             self.preview_future.cancel()
         self.result=None
         self.app.last_result=None
+        self.app.mode_results["photos"] = None
         self.app.open_button.configure(state="disabled")
         self.app.result_button.configure(state="disabled")
         for iid in self.tree.get_children():
@@ -488,16 +648,24 @@ class PhotoPanel:
         self.app.cancel.clear()
         self.app.progress["value"]=0
         self.app.percent.configure(text="0%")
-        self.app.status.configure(text="正在轉換照片…",fg=INK)
-        self.app.detail.configure(text="完成的照片會保留；取消後可查看逐張結果。")
+        self.app.status.configure(text="正在合併 PDF…" if pdf else "正在轉換照片…",fg=INK)
+        self.app.detail.configure(text="依目前的清單順序輸出頁面。" if pdf else
+                                  "完成的照片會保留；取消後可查看逐張結果。")
         self.save_preferences()
         self.app.set_busy(True)
         def worker():
             try:
-                result=photos.convert_batch(sources,output,options,
-                    progress=lambda *data:self.app.events.put(("progress",data)),
-                    item_callback=lambda *data:self.app.events.put(("photo_item",data)),
-                    cancel=self.app.cancel)
+                def progress(*data):
+                    self.app.events.put(("progress", data))
+
+                if pdf:
+                    result = export_pdf(sources, output, name, **options, progress=progress,
+                                        cancel=self.app.cancel)
+                else:
+                    result = photos.convert_batch(
+                        sources, output, options, progress=progress,
+                        item_callback=lambda *data: self.app.events.put(("photo_item", data)),
+                        cancel=self.app.cancel)
                 self.app.events.put(("done",result))
             except Cancelled as exc:
                 self.app.events.put(("cancelled",str(exc)))
@@ -507,6 +675,16 @@ class PhotoPanel:
 
     def finish(self,result):
         self.result=result
+        if isinstance(result, Result):
+            for row in self.tree.get_children():
+                self.tree.set(row, "status", "已加入 PDF")
+                self.tree.item(row, tags=("done",))
+            self.app.status.configure(text="PDF 已完成 · %d 頁" % result.files, fg=SUCCESS)
+            self.app.detail.configure(text="%s · %s" % (result.path.name, size_text(result.output_bytes)))
+            self.app.percent.configure(text="100%")
+            self.app.progress["value"] = 100
+            self.app.result_button.configure(text=self.result_action_label(), state="normal")
+            return
         if result.cancelled:
             text="已取消 · 完成 %d 張，失敗 %d 張"%(result.files,result.failures)
             color=MUTED
@@ -524,8 +702,19 @@ class PhotoPanel:
         self.app.progress["value"]=100 if not result.cancelled else self.app.progress["value"]
         self.app.result_button.configure(state="normal")
 
+    def open_pdf(self):
+        if isinstance(self.result, Result):
+            try:
+                os.startfile(str(self.result.path))
+            except OSError as exc:
+                messagebox.showerror("無法開啟 PDF", str(exc), parent=self.root)
+
     def show_results(self):
-        if not self.result: return
+        if not self.result:
+            return
+        if isinstance(self.result, Result):
+            self.open_pdf()
+            return
         win=tk.Toplevel(self.root)
         win.title("照片轉檔結果")
         win.geometry("%dx%d"%(self.app.px(800),self.app.px(440)))
@@ -575,5 +764,4 @@ class PhotoPanel:
         if self.preview_future: self.preview_future.cancel()
         self.executor.shutdown(wait=False,cancel_futures=True)
         self.save_preferences()
-        if self.preview_data:
-            self.preview_data.before.close(); self.preview_data.after.close()
+        self.clear_preview()
