@@ -82,6 +82,14 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotEqual(a.path, b.path)
         self.assertEqual(self.manifest(a.path), self.manifest(b.path))
 
+    def test_dotted_output_directory_collision_keeps_the_full_folder_name(self):
+        archive = engine.compress([self.src], self.out, "學期.v2", "TAR.GZ")
+        self.assertEqual(archive.path.name, "學期.v2.tar.gz")
+        self.assertEqual(engine.extract(archive.path, self.out).path.name, "學期.v2")
+        self.assertEqual(engine.extract(archive.path, self.out).path.name, "學期.v2 (1)")
+        with self.assertRaises(engine.ArchiveError):
+            engine.archive_name("./學期.zip", "ZIP")
+
     def test_parent_selection_deduplicates_children(self):
         result = engine.compress([self.src / "說明.txt", self.src, self.src], self.out, "parent")
         self.assertEqual(result.files, 3)

@@ -25,7 +25,7 @@ def assert_pdf_layout(root, app):
     panel = app.photo_panel
     widgets = (app.start_button, app.result_button, panel.tree, panel.canvas, panel.format_combo,
                panel.pdf_name_entry, panel.pdf_page_size_combo, panel.pdf_orientation_combo,
-               panel.pdf_margin_combo, panel.move_up, panel.move_down, panel.output_entry)
+               panel.pdf_margin_combo, panel.move_up, panel.move_down, panel.output_entry, panel.note)
     for widget in widgets:
         x = widget.winfo_rootx() - root.winfo_rootx()
         y = widget.winfo_rooty() - root.winfo_rooty()
@@ -60,6 +60,7 @@ def main():
             assert str(app.start_button.cget("state")) == "disabled"
             app.add_paths(tuple(map(str, sources)))
             wait(root, lambda: not panel.loading and len(panel.sources) == 3)
+            assert panel.note.cget("text").endswith(sources[0].stem + "－照片合併.pdf")
             assert_pdf_layout(root, app)
             root.geometry("%dx%d" % root.minsize())
             assert_pdf_layout(root, app)
@@ -71,6 +72,7 @@ def main():
             panel.move_down.invoke()
             root.update()
             assert [item.path for item in panel.sources] == [sources[2], sources[0], sources[1]]
+            assert panel.note.cget("text").endswith(sources[2].stem + "－照片合併.pdf")
             assert panel.tree.selection() == ("1", "2")
             assert [panel.tree.set(row, "page") for row in panel.tree.get_children()] == ["1", "2", "3"]
             panel.pdf_orientation.set("橫向")
@@ -91,6 +93,7 @@ def main():
             output = folder / str(scale)
             panel.output.set(str(output))
             panel.pdf_name.set("測試 合併.pdf")
+            assert panel.note.cget("text").endswith("測試 合併.pdf")
             app.start_button.invoke()
             assert app.busy and str(panel.move_up.cget("state")) == "disabled"
             wait(root, lambda: not app.busy and panel.result is not None)

@@ -79,6 +79,7 @@ data = json.loads(report.read_text(encoding="utf-8"))
 assert data["mode"] == "photos" and data["files"] == 3 and data["result"], data
 pdf = Path(data["result"])
 assert pdf.suffix.lower() == ".pdf" and pdf.read_bytes().startswith(b"%PDF-")
+assert pdf.name == wide.stem + "－照片合併.pdf"
 assert [row[0] for row in data["rows"]] == [wide.name, rotated.name, photo.name], data
 print("Packaged EXE: three mixed-format photos in one PDF")
 
@@ -92,11 +93,13 @@ subprocess.run([exe, "--diagnostic", str(merge_report), "--diagnostic-run", "--p
                 str(pdf), str(second)], timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 merge_data = json.loads(merge_report.read_text(encoding="utf-8"))
 assert merge_data["mode"] == "pdf_merge" and merge_data["files"] == 4, merge_data
+assert Path(merge_data["result"]).name == pdf.stem + "－合併.pdf"
 extract_report = folder / "extracted-pdf.json"
 subprocess.run([exe, "--diagnostic", str(extract_report), "--diagnostic-run", "--diagnostic-pages", "4,2",
                 "--", merge_data["result"]], timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 extract_data = json.loads(extract_report.read_text(encoding="utf-8"))
 assert extract_data["mode"] == "pdf_extract" and extract_data["files"] == 2, extract_data
+assert Path(extract_data["result"]).name == Path(merge_data["result"]).stem + "－擷取.pdf"
 with PdfReader(extract_data["result"]) as reader:
     assert len(reader.pages) == 2 and float(reader.pages[0].mediabox.width) == 200
     assert float(reader.pages[1].mediabox.width) > 590
@@ -108,6 +111,7 @@ subprocess.run([exe, "--diagnostic", str(rotation_report), "--diagnostic-drop", 
                timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 rotation_data = json.loads(rotation_report.read_text(encoding="utf-8"))
 assert rotation_data["mode"] == "pdf_rotate" and rotation_data["files"] == 4, rotation_data
+assert Path(rotation_data["result"]).name == Path(merge_data["result"]).stem + "－旋轉.pdf"
 with PdfReader(rotation_data["result"]) as reader:
     assert [page.rotation for page in reader.pages] == [0, 270, 0, 270]
 print("Packaged EXE: native PDF drop and rotation of selected pages")

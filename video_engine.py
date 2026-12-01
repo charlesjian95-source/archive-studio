@@ -135,6 +135,10 @@ def _encode(ffmpeg, source, partial, quality, duration, progress, cancel):
             reader.join()
 
 
+def mp4_filename(source):
+    return safe_name(Path(source).stem) + ".mp4"
+
+
 def convert_videos(paths, output_dir, tools, quality="standard", *, progress=None, cancel=None):
     output = Path(output_dir).resolve()
     items = []
@@ -156,7 +160,7 @@ def convert_videos(paths, output_dir, tools, quality="standard", *, progress=Non
                 raise ArchiveError("請選擇 MPG 或 MPEG 影片。")
             duration = _duration(ffprobe, source, cancel)
             output.mkdir(parents=True, exist_ok=True)
-            final = unique_path(output, safe_name(source.stem) + ".mp4")
+            final = unique_path(output, mp4_filename(source))
             partial = unique_path(output, final.name + ".partial")
             _encode(ffmpeg, source, partial, quality, duration, report, cancel)
             check_cancel(cancel)

@@ -283,14 +283,16 @@ def verify_archive(path, progress=None, cancel=None, password=None):
     return files, meter.total
 
 
-def unique_path(folder, name):
+def unique_path(folder, name, *, directory=False):
     folder = Path(folder)
     candidate = folder / name
+    extension = ""
+    if not directory:
+        extension = ".tar.gz" if name.lower().endswith(".tar.gz") else Path(name).suffix
+    stem = name[:-len(extension)] if extension else name
     for n in range(1, 10001):
         if not candidate.exists():
             return candidate
-        extension = ".tar.gz" if name.lower().endswith(".tar.gz") else Path(name).suffix
-        stem = name[:-len(extension)] if extension else name
         candidate = folder / (stem + " (" + str(n) + ")" + extension)
     raise ArchiveError("同名檔案太多，請換一個輸出名稱。")
 
@@ -307,6 +309,8 @@ def archive_name(name, format_name):
     if format_name not in FORMATS:
         raise ArchiveError("請選擇有效的輸出格式。")
     name = (name or "我的壓縮包").strip()
+    if "/" in name or "\\" in name:
+        raise ArchiveError("請輸入檔名，不要包含資料夾路徑。")
     for suffix in (".tar.gz", ".zip", ".tar"):
         if name.lower().endswith(suffix):
             name = name[:-len(suffix)]
@@ -477,8 +481,9 @@ def extract(source, output_dir, progress=None, cancel=None, password=None):
         output_dir = Path(output_dir).resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
         _check_space(output_dir, total)
-        final = unique_path(output_dir, archive_stem(source) or "解壓縮")
-        staging = unique_path(output_dir, final.name + ".partial")
+        folder_name = archive_stem(source) or "解壓縮"
+        final = unique_path(output_dir, folder_name, directory=True)
+        staging = unique_path(output_dir, final.name + ".partial", directory=True)
         staging.mkdir()
         meter = Meter(entries, progress, cancel)
         try:
@@ -499,7 +504,7 @@ def extract(source, output_dir, progress=None, cancel=None, password=None):
                 meter.finish()
             check_cancel(cancel)
             if final.exists():
-                final = unique_path(output_dir, final.name)
+                final = unique_path(output_dir, folder_name, directory=True)
             commit_output(staging, final, cancel)
         except Exception as exc:
             suffix = "\n未完成的內容已保留在：\n" + str(staging)

@@ -15,6 +15,7 @@ import webbrowser
 from app_version import VERSION
 from archive_batch import BatchResult, run_batch
 import archive_engine as engine
+from output_naming import display_filename, filename_hint, suggest_value, suggested_stem
 from photo_panel import PDF_FORMAT, PhotoPanel
 from pdf_workspace import PDF_MODES, ROTATION_ANGLES, PdfWorkspace
 import photo_engine as photos
@@ -34,6 +35,10 @@ MODES = {
     "pdf_rotate": ("旋轉 PDF 頁面", "", "旋轉 PDF"),
 }
 HOME = "home"
+ARCHIVE_FOLDERS = {"compress": "壓縮結果", "extract": "解壓縮結果",
+                   "convert": "壓縮包轉檔結果", "video": "影片轉檔結果"}
+DEFAULT_ARCHIVE_NAME = "我的壓縮包"
+DEFAULT_ARCHIVE_FOLDER = str(Path.home() / "Downloads" / "Archive Studio")
 NAV_LABELS = ("壓縮", "解壓縮", "格式互轉", "照片轉檔", "照片轉 PDF", "影片轉 MP4")
 
 
@@ -137,10 +142,11 @@ class ArchiveApp:
         self.last_input_dir = str(Path.home())
         self.output_chosen = False
         self.archive_options = {}
+        self.archive_defaults = {}
         self.active_video_output = None
-        self.name = tk.StringVar(value="我的壓縮包")
+        self.name = tk.StringVar(value=DEFAULT_ARCHIVE_NAME)
         self.batch_name = tk.StringVar(value="各自使用來源檔名")
-        self.output = tk.StringVar(value=str(Path.home() / "Downloads" / "Archive Studio"))
+        self.output = tk.StringVar(value=DEFAULT_ARCHIVE_FOLDER)
         self.format = tk.StringVar(value="ZIP")
         self.video_format = tk.StringVar(value="MP4")
         self.video_tools = video.find_tools()
@@ -316,6 +322,10 @@ class ArchiveApp:
         self.browse_button = ttk.Button(outputrow, text="瀏覽…", command=self.choose_output)
         self.browse_button.grid(row=0, column=2, padx=(p(8), 0))
         self.output_entry.bind("<KeyRelease>", lambda e: setattr(self, "output_chosen", True))
+        self.archive_output_hint = self.label(settings, "", 12, MUTED)
+        self.archive_output_hint.grid(row=4, column=0, sticky="ew", padx=p(16), pady=(0, p(7)))
+        self.name.trace_add("write", self.update_archive_output_hint)
+        self.format.trace_add("write", self.update_archive_output_hint)
 
         bottom = self.footer = tk.Frame(body, bg=BG)
         bottom.grid(row=4, column=0, sticky="ew")
@@ -335,6 +345,7 @@ class ArchiveApp:
         self.open_button.pack(side="left")
         self.result_button = ttk.Button(actions, text="查看逐張結果", style="Footer.TButton",
                                         command=self.show_results, state="disabled")
+        self.copy_button = ttk.Button(actions, text="複製路徑", style="Footer.TButton", command=self.copy_result_path)
         self.start_button = ttk.Button(actions, style="Primary.TButton", text="開始壓縮",
                                       command=self.start)
         self.start_button.pack(side="right")
@@ -434,7 +445,7 @@ class ArchiveApp:
         self.archive_files.grid()
         self.archive_settings.grid()
         name, output, self.output_chosen, fmt, level = self.archive_options.get(
-            mode, ("我的壓縮包", str(Path.home() / "Downloads" / "Archive Studio"),
+            mode, (DEFAULT_ARCHIVE_NAME, DEFAULT_ARCHIVE_FOLDER,
                    False, "ZIP", "標準 · 速度與大小平衡"))
         self.name.set(name)
         self.output.set(output)
@@ -485,6 +496,7 @@ class ArchiveApp:
     def refresh_format(self):
         if self.mode in ("photos", *PDF_MODES):
             return
+        self.update_archive_output_hint()
         extracting = self.mode == "extract"
         video_mode = self.mode == "video"
         batch = self.mode in ("extract", "convert") and len(self.selections[self.mode]) > 1
@@ -513,16 +525,39 @@ class ArchiveApp:
         self.format_note.configure(text=text)
 
     def suggest_name(self):
-        if self.mode == "photos":
-            return
+        mode = self.mode
         paths = self.selections[self.mode]
-        if not paths:
+        previous_name, previous_folder = self.archive_defaults.get(mode, (DEFAULT_ARCHIVE_NAME, DEFAULT_ARCHIVE_FOLDER))
+        name, folder = DEFAULT_ARCHIVE_NAME, DEFAULT_ARCHIVE_FOLDER
+        if paths:
+            path = Path(paths[0])
+            stem = (path.name if path.is_dir() else path.stem) if mode == "compress" else engine.archive_stem(path)
+            name = suggested_stem(stem)
+            folder = str(path.parent / ARCHIVE_FOLDERS[mode])
+        self.archive_defaults[mode] = (
+            suggest_value(self.name, previous_name, name),
+            previous_folder if self.output_chosen else suggest_value(self.output, previous_folder, folder),
+        )
+
+    def update_archive_output_hint(self, *_):
+        mode = self.mode
+        paths = self.selections.get(mode, ())
+        if mode not in ARCHIVE_FOLDERS or not paths:
+            self.archive_output_hint.grid_remove()
             return
-        path = Path(paths[0])
-        self.name.set(engine.archive_stem(path) if self.mode != "compress" else path.stem)
-        if not self.output_chosen:
-            folder_name = "影片轉檔結果" if self.mode == "video" else "壓縮結果"
-            self.output.set(str(path.parent / folder_name))
+        count = len(paths)
+        first = Path(paths[0])
+        if mode == "extract":
+            detail = f"{count} 個解壓資料夾" if count > 1 else "資料夾  " + display_filename(engine.archive_stem(first) or "解壓縮")
+            text = "預計輸出  " + detail
+        elif mode == "video":
+            text = (f"預計輸出  {count} 個 .mp4 檔案" if count > 1 else filename_hint(video.mp4_filename, first))
+        elif mode == "convert" and count > 1:
+            text = f"預計輸出  {count} 個 {engine.FORMATS[self.format.get()]} 檔案"
+        else:
+            text = filename_hint(engine.archive_name, self.name.get(), self.format.get())
+        self.archive_output_hint.configure(text=text)
+        self.archive_output_hint.grid()
 
     def add_paths(self, paths):
         if self.busy:
@@ -657,6 +692,7 @@ class ArchiveApp:
         if not self.busy:
             self.selections[self.mode] = []
             self.refresh_tree()
+            self.suggest_name()
 
     def choose_output(self):
         if self.mode == "photos":
@@ -932,6 +968,17 @@ class ArchiveApp:
                                          state="normal" if available else "disabled")
         else:
             self.result_button.pack_forget()
+        self.copy_button.pack_forget()
+        if result is not None and (not batch or result.completed):
+            self.copy_button.configure(text="複製路徑")
+            self.copy_button.pack(side="left", padx=(self.px(8), 0))
+
+    def copy_result_path(self):
+        if self.last_result is None:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(str(self.last_result.path))
+        self.copy_button.configure(text="已複製")
 
     def show_results(self):
         if self.mode == "photos":

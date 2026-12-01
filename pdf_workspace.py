@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from archive_engine import ArchiveError, Cancelled
+from output_naming import filename_hint, suggest_value, suggested_stem
 from pdf_tools import write_pdf
 from photo_pdf import pdf_filename
 from visual_theme import BG, INK, MUTED, ROW_ALT, Card
@@ -16,6 +17,7 @@ PDF_NOTES = {
     "pdf_rotate": "選擇旋轉方向，將整份文件另存為 PDF。",
 }
 PDF_MODES = tuple(PDF_NOTES)
+PDF_ACTIONS = {"pdf_merge": "合併", "pdf_extract": "擷取", "pdf_rotate": "旋轉"}
 ROTATION_ANGLES = {"向右 90°": 90, "向左 90°": -90, "旋轉 180°": 180}
 
 
@@ -26,10 +28,10 @@ class PdfWorkspace:
         self.frame = tk.Frame(parent, bg=BG)
         self.frame.columnconfigure(0, weight=1)
         self.frame.rowconfigure(0, weight=1)
-        self.names = {mode: tk.StringVar(value=name) for mode, name in
-                      zip(PDF_MODES, ("合併結果", "擷取結果", "旋轉結果"))}
-        self.folders = {mode: tk.StringVar(value=str(Path.home() / "Downloads" / "PDF 結果"))
-                        for mode in PDF_MODES}
+        self.suggested_names = {mode: f"{action}結果" for mode, action in PDF_ACTIONS.items()}
+        self.suggested_folders = dict.fromkeys(PDF_MODES, str(Path.home() / "Downloads" / "PDF 結果"))
+        self.names = {mode: tk.StringVar(value=name) for mode, name in self.suggested_names.items()}
+        self.folders = {mode: tk.StringVar(value=path) for mode, path in self.suggested_folders.items()}
         self.pages = {mode: tk.StringVar() for mode in ("pdf_extract", "pdf_rotate")}
         self.rotation = tk.StringVar(value=next(iter(ROTATION_ANGLES)))
         body = Card(self.frame, p)
@@ -87,6 +89,10 @@ class PdfWorkspace:
         self.folder.grid(row=3, column=1, sticky="ew", pady=p(3), padx=(0, p(10)))
         self.browse = ttk.Button(area, text="瀏覽…", command=self.choose_output)
         self.browse.grid(row=3, column=2, sticky="ew", padx=(0, content_pad))
+        self.output_hint = app.label(area, "", 12, MUTED)
+        self.output_hint.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(0, content_pad), pady=(p(2), p(6)))
+        for name in self.names.values():
+            name.trace_add("write", self.update_output_hint)
 
     @property
     def merge(self):
@@ -141,7 +147,9 @@ class PdfWorkspace:
             messagebox.showinfo("選取一份 PDF", "此工具一次可處理一份 PDF。", parent=self.app.root)
             return
         if not self.paths and additions:
-            self.folders[self.app.mode].set(str(additions[0].parent / "PDF 結果"))
+            mode = self.app.mode
+            self.suggested_folders[mode] = suggest_value(
+                self.folders[mode], self.suggested_folders[mode], str(additions[0].parent / "PDF 結果"))
         if self.merge:
             existing = {os.path.normcase(value) for value in self.paths}
             for path in additions:
@@ -151,13 +159,15 @@ class PdfWorkspace:
                     existing.add(key)
         else:
             self.paths[:] = [str(additions[0])]
-            mode = self.app.mode
-            suffix = "－旋轉" if mode == "pdf_rotate" else "－擷取"
-            self.names[mode].set(additions[0].stem + suffix)
-            self.pages[mode].set("")
+            self.pages[self.app.mode].set("")
         self.refresh()
 
     def refresh(self, selected=None):
+        mode = self.app.mode
+        action = PDF_ACTIONS[mode]
+        name = suggested_stem(Path(self.paths[0]).stem, action) if self.paths else f"{action}結果"
+        self.suggested_names[mode] = suggest_value(self.names[mode], self.suggested_names[mode], name)
+        self.update_output_hint()
         self.tree.delete(*self.tree.get_children())
         for index, path in enumerate(self.paths):
             self.tree.insert("", "end", iid=str(index), values=(index+1, Path(path).name),
@@ -168,6 +178,13 @@ class PdfWorkspace:
             self.tree.see(str(selected))
         self.update_controls()
         self.app.update_start_state()
+
+    def update_output_hint(self, *_):
+        if self.app.mode in PDF_MODES and self.paths:
+            self.output_hint.configure(text=filename_hint(pdf_filename, self.names[self.app.mode].get()))
+            self.output_hint.grid()
+        else:
+            self.output_hint.grid_remove()
 
     def update_controls(self):
         if self.app.mode not in PDF_MODES:

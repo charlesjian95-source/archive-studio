@@ -9,6 +9,7 @@ import uuid
 
 from archive_studio import ArchiveApp, enable_dpi_awareness
 from archive_batch import BatchProgress
+from archive_engine import Result
 
 enable_dpi_awareness()
 base = Path(__file__).parent / ".test-runs" / ("layout-" + uuid.uuid4().hex[:8])
@@ -17,6 +18,10 @@ source = base / "中文路徑 含空白 & data.txt"
 source.write_text("test", encoding="utf-8")
 movie = base / "中文影片.mpg"
 movie.touch()
+first_pdf = base / "第一份 講義.pdf"
+second_pdf = base / "第二份 講義.pdf"
+first_pdf.touch()
+second_pdf.touch()
 reports = []
 
 
@@ -70,6 +75,11 @@ for scale in (1.0, 1.5, 2.0):
     minimum = root.minsize()
     root.geometry("%dx%d" % minimum)
     check(root, app, "%s-minimum" % scale)
+    assert app.archive_output_hint.winfo_ismapped()
+    assert app.archive_output_hint.cget("text").endswith(source.stem + ".zip")
+    app.format.set("TAR.GZ")
+    assert app.archive_output_hint.cget("text").endswith(source.stem + ".tar.gz")
+    app.format.set("ZIP")
     small_tree = app.tree.winfo_height()
     root.state("zoomed")
     root.update()
@@ -116,14 +126,54 @@ for scale in (1.0, 1.5, 2.0):
     app.home.buttons["pdf_rotate"].invoke()
     root.update()
     assert app.mode == "pdf_rotate" and app.start_button.instate(("disabled",))
+    app.add_paths([str(first_pdf)])
+    root.update()
+    assert app.pdf_panel.output_hint.cget("text").endswith(first_pdf.stem + "－旋轉.pdf")
     for control in (app.pdf_panel.page_entry, app.pdf_panel.page_hint, app.pdf_panel.angle,
-                    app.pdf_panel.name, app.pdf_panel.folder, app.start_button):
+                    app.pdf_panel.name, app.pdf_panel.folder, app.pdf_panel.output_hint, app.start_button):
         assert control.winfo_ismapped(), (scale, control)
         assert control.winfo_rooty() + control.winfo_height() <= root.winfo_rooty() + root.winfo_height()
     app.home_button.invoke()
     app.add_paths([str(movie)])
     assert app.mode == "video" and app.selections["video"] == [str(movie)]
     app.close()
+
+# Automatic suggestions follow list order and manual text survives changes.
+root = tk.Tk()
+root.withdraw()
+app = ArchiveApp(root, launch=("pdf_merge", []))
+mode = "pdf_merge"
+panel = app.pdf_panel
+custom_output = base / "自訂輸出"
+panel.folders[mode].set(str(custom_output))
+app.add_paths([str(first_pdf), str(second_pdf)])
+assert panel.folders[mode].get() == str(custom_output)
+assert panel.output_hint.cget("text").endswith(first_pdf.stem + "－合併.pdf")
+panel.tree.selection_set("1")
+panel.move(-1)
+assert panel.output_hint.cget("text").endswith(second_pdf.stem + "－合併.pdf")
+panel.names[mode].set("已改名.PDF")
+panel.tree.selection_set("1")
+panel.move(-1)
+assert panel.names[mode].get() == "已改名.PDF"
+assert panel.output_hint.cget("text").endswith("已改名.pdf")
+app.last_result = Result(first_pdf, 1, 0, 0, 0)
+app.update_result_buttons()
+with patch.object(root, "clipboard_clear") as clear, patch.object(root, "clipboard_append") as copy:
+    app.copy_button.invoke()
+    clear.assert_called_once()
+    copy.assert_called_once_with(str(first_pdf))
+assert app.copy_button.cget("text") == "已複製"
+app.switch_mode("compress")
+with_dot = base / "資料.v2"
+with_dot.mkdir()
+app.add_paths([str(with_dot), str(source)])
+assert app.name.get() == with_dot.name
+app.name.set("壓縮自訂")
+app.tree.selection_set("0")
+app.remove_selected()
+assert app.name.get() == "壓縮自訂"
+app.close()
 
 # Missing paths must never disappear silently.
 root = tk.Tk()

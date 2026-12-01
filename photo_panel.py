@@ -11,6 +11,8 @@ from PIL import Image, ImageTk
 
 import photo_engine as photos
 from archive_engine import ArchiveError, Cancelled, Result
+from output_naming import filename_hint, suggest_value, suggested_stem
+from photo_pdf import pdf_filename
 from visual_theme import BG, CHECKER, DANGER, EMPTY_INK, INK, MUTED, STAGE, SUCCESS, WARNING
 
 PRESETS = {
@@ -24,6 +26,7 @@ SIZES = ("保留原尺寸", "3840 px", "2560 px", "1920 px", "1600 px", "1280 px
 QUALITY_MODE = "固定品質"
 TARGET_MODE = "目標檔案大小"
 PDF_FORMAT = "PDF（合併）"
+DEFAULT_PDF_NAME = "照片合併"
 PDF_PAGE_SIZES = {"A4": "a4", "Letter": "letter", "符合照片": "fit"}
 PDF_ORIENTATIONS = {"自動": "auto", "直向": "portrait", "橫向": "landscape"}
 PDF_MARGINS = {"無": "none", "窄": "small", "寬": "large"}
@@ -66,7 +69,8 @@ class PhotoPanel:
         self.preview_is_pdf = None
         self.preset = tk.StringVar(value="通用 JPG · 高畫質")
         self.format = tk.StringVar(value="JPG")
-        self.pdf_name = tk.StringVar(value="照片合併")
+        self.suggested_pdf_name = DEFAULT_PDF_NAME
+        self.pdf_name = tk.StringVar(value=self.suggested_pdf_name)
         self.pdf_page_size = tk.StringVar(value="A4")
         self.pdf_orientation = tk.StringVar(value="自動")
         self.pdf_fit_orientation = tk.StringVar(value="依照片")
@@ -81,10 +85,12 @@ class PhotoPanel:
         self.output = tk.StringVar(value=str(Path.home() / "Pictures" / "轉檔結果"))
         self.preview_choice = tk.StringVar(value="after")
         self._load_preferences()
+        self.suggested_output = self.output.get()
         self.last_image_format = self.format.get() if self.format.get() != PDF_FORMAT else "JPG"
         self.frame = tk.Frame(parent, bg=parent.cget("bg"))
         self.build()
         self.target_kb.trace_add("write", lambda *_: self.schedule_preview())
+        self.pdf_name.trace_add("write", self.update_output_hint)
         self.refresh_options(mark_custom=False)
 
     def _load_preferences(self):
@@ -154,16 +160,30 @@ class PhotoPanel:
 
     def adapt_layout(self, compact):
         self.compact = compact
-        for widget in (self.queue_titlebar, self.note):
-            if compact:
-                widget.grid_remove()
-            else:
-                widget.grid()
+        (self.queue_titlebar.grid_remove if compact else self.queue_titlebar.grid)()
+        (self.note.grid if not compact or self.sources else self.note.grid_remove)()
         self.refresh_queue_footer()
         self.preview_info.grid()
 
     def pdf_active(self):
         return self.format.get() == PDF_FORMAT
+
+    def update_output_hint(self, *_):
+        if self.pdf_active():
+            text = (filename_hint(pdf_filename, self.pdf_name.get(), limit=26) if self.sources else
+                    "依清單順序合併，每張照片一頁。")
+        elif len(self.sources) == 1:
+            text = filename_hint(photos.output_filename, self.sources[0].path, self.format.get(), limit=26)
+        elif self.sources:
+            text = f"預計輸出  {len(self.sources)} 張 {self.format.get()} 照片"
+        elif self.target_active():
+            text = "自動調整品質，超過目標會標記。"
+        elif self.format.get() in ("JPG", "BMP"):
+            text = "JPG／BMP 會套用背景色，原圖保留。"
+        else:
+            text = "保留透明背景與來源資料夾結構。"
+        self.note.configure(text=text)
+        (self.note.grid if self.sources or not self.compact else self.note.grid_remove)()
 
     def pdf_options(self):
         page_size = PDF_PAGE_SIZES[self.pdf_page_size.get()]
@@ -275,7 +295,7 @@ class PhotoPanel:
             self.pdf_orientation_combo.configure(
                 textvariable=self.pdf_fit_orientation if fitted else self.pdf_orientation,
                 state="disabled" if fitted or self.app.busy else "readonly")
-            self.note.configure(text="依清單順序合併，每張照片一頁。")
+            self.update_output_hint()
             self.schedule_preview()
             return
         for widget in pdf_controls:
@@ -306,13 +326,7 @@ class PhotoPanel:
             self.custom_frame.pack(side="right")
         else:
             self.custom_frame.pack_forget()
-        if target_active:
-            note = "自動調整品質，超過目標會標記。"
-        elif self.format.get() in ("JPG", "BMP"):
-            note = "JPG／BMP 會套用背景色，原圖保留。"
-        else:
-            note = "保留透明背景與來源資料夾結構。"
-        self.note.configure(text=note)
+        self.update_output_hint()
         self.schedule_preview()
 
     def choose_files(self):
@@ -361,6 +375,7 @@ class PhotoPanel:
             self.update_order_controls()
         if event=="photo_added":
             discovery,inputs=data
+            was_empty = not self.sources
             known={os.path.normcase(str(s.path)) for s in self.sources}
             incoming = [source for source in discovery.sources if os.path.normcase(str(source.path)) not in known]
             if len(self.sources) + len(incoming) > photos.MAX_FILES:
@@ -373,8 +388,9 @@ class PhotoPanel:
                     known.add(os.path.normcase(str(source.path)))
             first=Path(inputs[0])
             self.last_folder=str(first if first.is_dir() else first.parent)
-            if self.sources and not self.output_chosen:
-                self.output.set(str(first.parent / "照片轉檔結果"))
+            if was_empty and self.sources and not self.output_chosen:
+                self.suggested_output = suggest_value(self.output, self.suggested_output,
+                                                      str(first.parent / "照片轉檔結果"))
             self.rebuild()
             if discovery.skipped:
                 self.count.configure(text=self.count.cget("text")+" · 略過 %d 個非照片／連結"%discovery.skipped)
@@ -418,6 +434,9 @@ class PhotoPanel:
                 self.tree.see(iid)
 
     def rebuild(self, selected=None):
+        name = suggested_stem(self.sources[0].path.stem, "照片合併") if self.sources else DEFAULT_PDF_NAME
+        self.suggested_pdf_name = suggest_value(self.pdf_name, self.suggested_pdf_name, name)
+        self.update_output_hint()
         self.tree.delete(*self.tree.get_children())
         for index,source in enumerate(self.sources):
             try: size=size_text(source.path.stat().st_size)
@@ -629,7 +648,7 @@ class PhotoPanel:
             if not output.strip():
                 raise ArchiveError("請選擇照片儲存位置。")
             if pdf:
-                from photo_pdf import export_pdf, pdf_filename
+                from photo_pdf import export_pdf
                 name = pdf_filename(name)
                 options = self.pdf_options()
             else:

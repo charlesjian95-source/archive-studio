@@ -325,6 +325,10 @@ def preview(source, options, cancel=None):
         raise
 
 
+def output_filename(source, format_name):
+    return Path(source).stem + FORMATS[format_name][1]
+
+
 def convert_batch(sources, output_dir, options=Options(), progress=None, item_callback=None, cancel=None):
     options.validate()
     if not sources:
@@ -361,7 +365,7 @@ def convert_batch(sources, output_dir, options=Options(), progress=None, item_ca
             target_dir.mkdir(parents=True, exist_ok=True)
             image, kwargs, _ = _load(source.path, options)
             check_cancel(cancel)
-            final = unique_path(target_dir, source.path.stem + FORMATS[options.format][1])
+            final = unique_path(target_dir, output_filename(source.path, options.format))
             partial = unique_path(target_dir, final.name + ".partial")
             encoder = FORMATS[options.format][0]
             if options.target_bytes:
