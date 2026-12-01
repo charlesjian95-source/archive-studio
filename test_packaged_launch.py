@@ -42,8 +42,8 @@ assert completed.returncode == 0
 data = json.loads(report.read_text(encoding="utf-8"))
 assert data["mode"] == "home" and not data["start_button_visible"], data
 assert data["home_tools"] == ["compress", "extract", "convert", "photos", "pdf", "video", "pdf_merge", "pdf_extract",
-                              "pdf_rotate"], data
-print("Packaged EXE: nine-tool home on normal launch")
+                              "pdf_rotate", "pdf_remove", "pdf_reorder"], data
+print("Packaged EXE: eleven-tool home on normal launch")
 
 report = folder / "photo-actual-conversion.json"
 completed = subprocess.run([exe, "--diagnostic", str(report), "--diagnostic-run", "--photos", "--", str(photo)],
@@ -115,6 +115,21 @@ assert Path(rotation_data["result"]).name == Path(merge_data["result"]).stem + "
 with PdfReader(rotation_data["result"]) as reader:
     assert [page.rotation for page in reader.pages] == [0, 270, 0, 270]
 print("Packaged EXE: native PDF drop and rotation of selected pages")
+
+with PdfReader(merge_data["result"]) as reader:
+    sizes = [tuple(page.mediabox) for page in reader.pages]
+for mode, suffix, spec, indices in (("remove", "移除頁面", "2,4", (0, 2)),
+                                    ("reorder", "重排", "4-3,1-2", (3, 2, 0, 1))):
+    report = folder / f"pdf-{mode}.json"
+    subprocess.run([exe, "--diagnostic", str(report), "--diagnostic-drop", "--diagnostic-run", f"--pdf-{mode}",
+                    "--diagnostic-pages", spec, "--", merge_data["result"]],
+                   timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["mode"] == f"pdf_{mode}" and data["files"] == len(indices), data
+    assert Path(data["result"]).name == Path(merge_data["result"]).stem + f"－{suffix}.pdf"
+    with PdfReader(data["result"]) as reader:
+        assert [tuple(page.mediabox) for page in reader.pages] == [sizes[index] for index in indices]
+print("Packaged EXE: native PDF drops, removal, and reordered exports")
 
 rar = folder / "中文 RAR 壓縮包.rar"
 rar.write_bytes((base / "testdata" / "rar" / "rar5-solid.rar").read_bytes())

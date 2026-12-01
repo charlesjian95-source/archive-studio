@@ -91,11 +91,17 @@ class Visuals:
         elif name == "video":
             draw.rounded_rectangle(box((3,5,21,19)), radius=round(3*u), outline=color, width=line)
             draw.polygon([box((10,8)), box((16,12)), box((10,16))], fill=color)
-        elif name in ("pdf", "pdf_merge", "pdf_extract"):
+        elif name in ("pdf", "pdf_merge", "pdf_extract", "pdf_remove", "pdf_reorder"):
             draw.line(box((6,3,15,3,19,7,19,21,6,21,6,3)), fill=color, width=line, joint="curve")
             draw.line(box((14,3,14,8,19,8)), fill=color, width=line)
-            draw.line(box((9,13,16,13)), fill=color, width=line)
-            draw.line(box((9,17,14,17)), fill=color, width=line)
+            if name == "pdf_remove":
+                draw.line(box((9,14,16,14)), fill=color, width=line)
+            elif name == "pdf_reorder":
+                draw.line(box((9,13,16,13,14,11)), fill=color, width=line, joint="curve")
+                draw.line(box((16,17,9,17,11,19)), fill=color, width=line, joint="curve")
+            else:
+                draw.line(box((9,13,16,13)), fill=color, width=line)
+                draw.line(box((9,17,14,17)), fill=color, width=line)
         elif name == "pdf_rotate":
             draw.arc(box((4,4,20,20)), start=25, end=323, fill=color, width=line)
             draw.line(box((15,8,19,8,19,4)), fill=color, width=line, joint="curve")

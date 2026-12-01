@@ -7,6 +7,8 @@ import tkinter.font as tkfont
 from unittest.mock import patch
 import uuid
 
+from pypdf import PdfWriter
+
 from archive_studio import ArchiveApp, enable_dpi_awareness
 from archive_batch import BatchProgress
 from archive_engine import Result
@@ -20,8 +22,11 @@ movie = base / "中文影片.mpg"
 movie.touch()
 first_pdf = base / "第一份 講義.pdf"
 second_pdf = base / "第二份 講義.pdf"
-first_pdf.touch()
-second_pdf.touch()
+writer = PdfWriter()
+for _ in range(4):
+    writer.add_blank_page(width=300, height=400)
+writer.write(first_pdf)
+writer.write(second_pdf)
 reports = []
 
 
@@ -103,7 +108,7 @@ for scale in (1.0, 1.5, 2.0):
     root.update()
     assert app.home.winfo_ismapped() and not app.footer.winfo_ismapped()
     buttons = list(app.home.buttons.values())
-    assert len(buttons) == 9
+    assert len(buttons) == 11
     for button in buttons:
         assert button.winfo_ismapped() and button.winfo_width() >= button.winfo_reqwidth()
         assert button.winfo_rooty() + button.winfo_height() <= root.winfo_rooty() + root.winfo_height()
@@ -133,6 +138,22 @@ for scale in (1.0, 1.5, 2.0):
                     app.pdf_panel.name, app.pdf_panel.folder, app.pdf_panel.output_hint, app.start_button):
         assert control.winfo_ismapped(), (scale, control)
         assert control.winfo_rooty() + control.winfo_height() <= root.winfo_rooty() + root.winfo_height()
+    app.home_button.invoke()
+    app.home.buttons["pdf_reorder"].invoke()
+    app.add_paths([str(first_pdf)])
+    deadline = time.monotonic() + 5
+    while app.pdf_panel.reverse.instate(("disabled",)) and time.monotonic() < deadline:
+        root.update()
+        time.sleep(.01)
+    assert app.pdf_panel.reverse.winfo_ismapped() and app.pdf_panel.reverse.instate(("!disabled",)), scale
+    assert app.pdf_panel.page_count.cget("text") == "共 4 頁"
+    app.pdf_panel.reverse.invoke()
+    assert app.pdf_panel.pages["pdf_reorder"].get() == "4-1"
+    app.home_button.invoke()
+    app.home.buttons["pdf_remove"].invoke()
+    app.add_paths([str(first_pdf)])
+    root.update()
+    assert app.pdf_panel.page_label.cget("text") == "移除頁碼" and not app.pdf_panel.reverse.winfo_ismapped()
     app.home_button.invoke()
     app.add_paths([str(movie)])
     assert app.mode == "video" and app.selections["video"] == [str(movie)]

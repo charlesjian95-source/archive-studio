@@ -17,7 +17,7 @@ from archive_batch import BatchResult, run_batch
 import archive_engine as engine
 from output_naming import display_filename, filename_hint, suggest_value, suggested_stem
 from photo_panel import PDF_FORMAT, PhotoPanel
-from pdf_workspace import PDF_MODES, ROTATION_ANGLES, PdfWorkspace
+from pdf_workspace import PDF_MODES, PDF_PAGE_SETTINGS, ROTATION_ANGLES, PdfWorkspace
 import photo_engine as photos
 from tool_home import TOOLS, ToolHome
 import video_engine as video
@@ -33,6 +33,8 @@ MODES = {
     "pdf_merge": ("合併 PDF", "", "合併 PDF"),
     "pdf_extract": ("擷取 PDF 頁面", "", "擷取頁面"),
     "pdf_rotate": ("旋轉 PDF 頁面", "", "旋轉 PDF"),
+    "pdf_remove": ("移除 PDF 頁面", "", "移除頁面"),
+    "pdf_reorder": ("重排 PDF 頁面", "", "重排頁面"),
 }
 HOME = "home"
 ARCHIVE_FOLDERS = {"compress": "壓縮結果", "extract": "解壓縮結果",
@@ -850,6 +852,8 @@ class ArchiveApp:
                 break
             if event == "drop_paths":
                 self.add_paths(data)
+            elif event == "pdf_page_count":
+                self.pdf_panel.handle_page_count(data)
             elif event.startswith("photo_"):
                 self.photo_panel.handle_event(event, data)
             elif event in ("progress", "batch_progress"):
@@ -1035,6 +1039,8 @@ def parse_launch(arguments=None):
     group.add_argument("--pdf-merge", action="store_true")
     group.add_argument("--pdf-extract", action="store_true")
     group.add_argument("--pdf-rotate", action="store_true")
+    group.add_argument("--pdf-remove", action="store_true")
+    group.add_argument("--pdf-reorder", action="store_true")
     parser.add_argument("--register-shell", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--diagnostic", metavar="REPORT")
@@ -1052,9 +1058,9 @@ def parse_launch(arguments=None):
     if args.diagnostic_pdf and not (args.diagnostic and args.diagnostic_run and mode == "photos"):
         parser.error("--diagnostic-pdf requires a photo run with --diagnostic and --diagnostic-run")
     if args.diagnostic_pages is not None and not (
-        args.diagnostic and args.diagnostic_run and mode in ("pdf_extract", "pdf_rotate")
+        args.diagnostic and args.diagnostic_run and mode in PDF_PAGE_SETTINGS
     ):
-        parser.error("--diagnostic-pages requires a PDF extraction or rotation diagnostic run")
+        parser.error("--diagnostic-pages requires a PDF page-editing diagnostic run")
     if args.diagnostic_rotation is not None and not (args.diagnostic and args.diagnostic_run and mode == "pdf_rotate"):
         parser.error("--diagnostic-rotation requires a PDF rotation diagnostic run")
     if args.diagnostic_drop:
@@ -1118,10 +1124,9 @@ def main():
                     from photo_panel import PDF_FORMAT
                     app.photo_panel.format.set(PDF_FORMAT)
                     app.photo_panel.refresh_options()
-            elif app.mode == "pdf_extract":
-                app.pdf_panel.pages[app.mode].set(args.diagnostic_pages or "1")
-            elif app.mode == "pdf_rotate":
-                app.pdf_panel.pages[app.mode].set(args.diagnostic_pages or "")
+            elif app.mode in PDF_PAGE_SETTINGS:
+                if args.diagnostic_pages is not None or app.mode in ("pdf_extract", "pdf_remove"):
+                    app.pdf_panel.pages[app.mode].set(args.diagnostic_pages or "1")
                 if args.diagnostic_rotation is not None:
                     label = next(key for key, angle in ROTATION_ANGLES.items() if angle == args.diagnostic_rotation)
                     app.pdf_panel.rotation.set(label)

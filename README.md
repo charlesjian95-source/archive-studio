@@ -1,6 +1,6 @@
 # Archive Studio 檔案工具
 
-Windows 10 / 11 64 位元桌面程式。支援 ZIP／RAR／TAR、照片與影片轉檔，並可合併、擷取或旋轉 PDF 頁面。繁體中文介面，檔案均在本機處理。
+Windows 10 / 11 64 位元桌面程式。支援 ZIP／RAR／TAR、照片與影片轉檔，以及 PDF 合併、擷取、旋轉、移除與重排。繁體中文介面，檔案均在本機處理。
 
 [下載 Windows 可攜版](https://github.com/charlesjian95-source/archive-studio/releases/latest) · [原始碼](https://github.com/charlesjian95-source/archive-studio)
 
@@ -11,6 +11,14 @@ Windows 10 / 11 64 位元桌面程式。支援 ZIP／RAR／TAR、照片與影片
 3. 要從開始功能表或檔案右鍵開啟，在新版視窗點「Windows 整合」一次，就會建立或更新捷徑。
 
 從原始碼下載的專案請依下方「從原始碼執行與打包」操作。本機最新建置路徑記錄在 `dist\latest.json`。
+
+## 1.12 移除與重排 PDF 頁面
+
+- **移除 PDF 頁面**。加入一份 PDF，輸入像 `2,4-6` 的頁碼，將剩餘頁面依原順序另存。至少需保留一頁。
+- **重排 PDF 頁面**。輸入像 `4,1-3` 的順序，每頁需出現一次。也可以按「全部倒序」，例如四頁會填入 `4-1`。
+- 兩個工具加入檔案後會顯示總頁數，預設另存為 `原檔名－移除頁面.pdf` 或 `原檔名－重排.pdf`。
+
+適用未加密 PDF，原檔保留。輸出保留頁面內容，書籤、註解、互動表單與數位簽章不會帶到新檔。功能參考 [iLovePDF 移除頁面](https://www.ilovepdf.com/remove-pages)與 [PDF24 重排頁面](https://tools.pdf24.org/en/rearrange-pdf-pages)。
 
 ## 1.11 檔名與輸出位置
 

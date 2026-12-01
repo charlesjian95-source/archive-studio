@@ -1,4 +1,4 @@
-"""Workspace for merging, extracting and rotating PDF pages."""
+"""Workspace for editing and organizing PDF pages."""
 import os
 from pathlib import Path
 import threading
@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from archive_engine import ArchiveError, Cancelled
 from output_naming import filename_hint, suggest_value, suggested_stem
-from pdf_tools import write_pdf
+from pdf_tools import MAX_PAGES, pdf_page_count, write_pdf
 from photo_pdf import pdf_filename
 from visual_theme import BG, INK, MUTED, ROW_ALT, Card
 
@@ -15,9 +15,19 @@ PDF_NOTES = {
     "pdf_merge": "依清單順序將多份 PDF 合併成一份。",
     "pdf_extract": "選一份 PDF，輸入頁碼，把指定頁面另存成一份 PDF。",
     "pdf_rotate": "選擇旋轉方向，將整份文件另存為 PDF。",
+    "pdf_remove": "輸入要移除的頁碼，其餘頁面依原順序另存。",
+    "pdf_reorder": "依想要的順序輸入完整頁碼，再另存整份文件。",
 }
 PDF_MODES = tuple(PDF_NOTES)
-PDF_ACTIONS = {"pdf_merge": "合併", "pdf_extract": "擷取", "pdf_rotate": "旋轉"}
+PDF_ACTIONS = {"pdf_merge": "合併", "pdf_extract": "擷取", "pdf_rotate": "旋轉",
+               "pdf_remove": "移除頁面", "pdf_reorder": "重排"}
+PDF_PAGE_SETTINGS = {
+    "pdf_extract": ("頁碼", "例如 2,4-6"),
+    "pdf_rotate": ("頁碼", "留白旋轉全部，或輸入 2,4-6"),
+    "pdf_remove": ("移除頁碼", "例如 2,4-6"),
+    "pdf_reorder": ("輸出順序", "例如 4,1-3 或 4-1"),
+}
+PDF_PAGE_ACTIONS = {"pdf_remove": "remove", "pdf_reorder": "reorder"}
 ROTATION_ANGLES = {"向右 90°": 90, "向左 90°": -90, "旋轉 180°": 180}
 
 
@@ -32,7 +42,9 @@ class PdfWorkspace:
         self.suggested_folders = dict.fromkeys(PDF_MODES, str(Path.home() / "Downloads" / "PDF 結果"))
         self.names = {mode: tk.StringVar(value=name) for mode, name in self.suggested_names.items()}
         self.folders = {mode: tk.StringVar(value=path) for mode, path in self.suggested_folders.items()}
-        self.pages = {mode: tk.StringVar() for mode in ("pdf_extract", "pdf_rotate")}
+        self.pages = {mode: tk.StringVar() for mode in PDF_PAGE_SETTINGS}
+        self.count_requests = {}
+        self.page_counts = {}
         self.rotation = tk.StringVar(value=next(iter(ROTATION_ANGLES)))
         body = Card(self.frame, p)
         body.grid(row=0, column=0, sticky="nsew", pady=(0, p(10)))
@@ -50,8 +62,11 @@ class PdfWorkspace:
         self.add.pack(side="left")
         self.up = ttk.Button(toolbar, text="上移", command=lambda: self.move(-1))
         self.down = ttk.Button(toolbar, text="下移", command=lambda: self.move(1))
+        self.reverse = ttk.Button(toolbar, text="全部倒序", command=self.reverse_pages)
         self.remove = ttk.Button(toolbar, text="移出", command=self.remove_selected)
         self.remove.pack(side="right")
+        self.page_count = app.label(toolbar, "", 12, MUTED)
+        self.page_count.pack(side="right", padx=(p(8), p(10)))
         self.tree = ttk.Treeview(content, columns=("order", "name"), show="headings", selectmode="browse", height=4)
         self.tree.heading("order", text="順序")
         self.tree.heading("name", text="檔案名稱", anchor="w")
@@ -109,7 +124,9 @@ class PdfWorkspace:
         self.note.configure(text=PDF_NOTES[mode])
         if not self.merge:
             self.page_entry.configure(textvariable=self.pages[mode])
-        self.page_hint.configure(text="留白旋轉全部，或輸入 2,4-6" if rotate else "例如 2,4-6")
+            label, hint = PDF_PAGE_SETTINGS[mode]
+            self.page_label.configure(text=label)
+            self.page_hint.configure(text=hint)
         for widget in (self.page_label, self.page_entry, self.page_hint):
             (widget.grid_remove if self.merge else widget.grid)()
         for widget in (self.angle_label, self.angle):
@@ -119,6 +136,10 @@ class PdfWorkspace:
                 widget.pack(side="left", padx=(self.app.px(8), 0))
             else:
                 widget.pack_forget()
+        if mode == "pdf_reorder":
+            self.reverse.pack(side="left", padx=(self.app.px(8), 0))
+        else:
+            self.reverse.pack_forget()
         self.name.configure(textvariable=self.names[mode])
         self.folder.configure(textvariable=self.folders[mode])
         self.refresh()
@@ -159,8 +180,38 @@ class PdfWorkspace:
                     existing.add(key)
         else:
             self.paths[:] = [str(additions[0])]
-            self.pages[self.app.mode].set("")
+            mode = self.app.mode
+            self.pages[mode].set("")
+            if mode in PDF_PAGE_ACTIONS:
+                self.request_page_count(mode, additions[0])
         self.refresh()
+
+    def request_page_count(self, mode, path):
+        token = self.count_requests[mode] = object()
+        self.page_counts.pop(mode, None)
+
+        def work():
+            try:
+                count = pdf_page_count(path)
+            except ArchiveError as exc:
+                count = str(exc)
+            except Exception:
+                count = "無法讀取 PDF 頁數。"
+            self.app.events.put(("pdf_page_count", (mode, token, count)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def handle_page_count(self, data):
+        mode, token, count = data
+        if self.count_requests.get(mode) is token:
+            self.page_counts[mode] = count
+            if self.app.mode == mode:
+                self.update_controls()
+
+    def reverse_pages(self):
+        count = self.page_counts.get("pdf_reorder")
+        if self.app.mode == "pdf_reorder" and not self.app.busy and isinstance(count, int) and 1 < count <= MAX_PAGES:
+            self.pages["pdf_reorder"].set(f"{count}-1")
 
     def refresh(self, selected=None):
         mode = self.app.mode
@@ -187,7 +238,8 @@ class PdfWorkspace:
             self.output_hint.grid_remove()
 
     def update_controls(self):
-        if self.app.mode not in PDF_MODES:
+        mode = self.app.mode
+        if mode not in PDF_MODES:
             return
         selected = self.tree.selection()
         index = int(selected[0]) if selected else None
@@ -196,6 +248,13 @@ class PdfWorkspace:
             widget.configure(state="normal" if can_edit else "disabled")
         self.angle.configure(state="readonly" if can_edit else "disabled")
         self.remove.configure(state="normal" if can_edit and index is not None else "disabled")
+        count = self.page_counts.get(mode)
+        description = ""
+        if mode in PDF_PAGE_ACTIONS and self.paths:
+            description = f"共 {count:,} 頁" if isinstance(count, int) else (count or "讀取頁數中…")
+        self.page_count.configure(text=description)
+        reversible = mode == "pdf_reorder" and can_edit and isinstance(count, int) and 1 < count <= MAX_PAGES
+        self.reverse.configure(state="normal" if reversible else "disabled")
         for offset, button in ((-1, self.up), (1, self.down)):
             enabled = can_edit and self.merge and index is not None and 0 <= index+offset < len(self.paths)
             button.configure(state="normal" if enabled else "disabled")
@@ -214,6 +273,8 @@ class PdfWorkspace:
         selected = self.tree.selection()
         if selected and not self.app.busy:
             self.paths.pop(int(selected[0]))
+            self.count_requests.pop(self.app.mode, None)
+            self.page_counts.pop(self.app.mode, None)
             self.refresh()
 
     def start(self):
@@ -224,7 +285,7 @@ class PdfWorkspace:
         spec = None if self.merge else self.pages[mode].get().strip()
         rotation = ROTATION_ANGLES[self.rotation.get()] if mode == "pdf_rotate" else None
         paths = tuple(self.paths)
-        if not output or (mode == "pdf_extract" and not spec):
+        if not output or (mode in PDF_PAGE_SETTINGS and mode != "pdf_rotate" and not spec):
             messagebox.showinfo("檢查設定", "請填寫輸出位置與必要的頁碼。", parent=app.root)
             return
         try:
@@ -246,6 +307,7 @@ class PdfWorkspace:
                 app.events.put(("progress", values))
             try:
                 result = write_pdf(paths, output, name, page_spec=spec or None, rotation=rotation,
+                                   page_action=PDF_PAGE_ACTIONS.get(mode, "select"),
                                    progress=progress, cancel=app.cancel)
                 app.events.put(("done", result))
             except Cancelled as exc:

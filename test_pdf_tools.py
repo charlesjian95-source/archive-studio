@@ -9,7 +9,7 @@ from pypdf.annotations import Text
 from pypdf.generic import DictionaryObject, NameObject, RectangleObject, TextStringObject
 
 from archive_engine import ArchiveError, Cancelled
-from pdf_tools import selected_pages, write_pdf
+from pdf_tools import pdf_page_count, selected_pages, write_pdf
 
 
 class PdfToolTests(unittest.TestCase):
@@ -104,6 +104,32 @@ class PdfToolTests(unittest.TestCase):
         with self.assertRaises(Cancelled):
             write_pdf([source], self.folder, "output", rotation=90,
                       cancel=cancel, progress=lambda *_: cancel.set())
+        self.assertFalse((self.folder / "output.pdf").exists())
+
+    def test_remove_and_reorder_pages_preserve_source(self):
+        source = self.sample("講義 中文.pdf", (321, 322, 323, 324, 325))
+        original = source.read_bytes()
+        self.assertEqual(pdf_page_count(source), 5)
+        removed = write_pdf([source], self.folder, "移除", page_action="remove", page_spec="2、4-5，2")
+        self.assertEqual(removed.files, 2)
+        self.assertEqual(self.widths(removed.path), [321, 323])
+        reorder = write_pdf([source], self.folder, "重排", page_action="reorder", page_spec="4-3,1-2,5")
+        self.assertEqual(reorder.files, 5)
+        self.assertEqual(self.widths(reorder.path), [324, 323, 321, 322, 325])
+        reverse = write_pdf([source], self.folder, "倒序", page_action="reorder", page_spec="5-1")
+        self.assertEqual(self.widths(reverse.path), [325, 324, 323, 322, 321])
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_remove_and_reorder_reject_incomplete_and_invalid_selections(self):
+        source = self.sample("原稿.pdf", (300, 301, 302))
+        encrypted = self.sample("需密碼.pdf", (300,), password="test")
+        with self.assertRaisesRegex(ArchiveError, "已加密"):
+            pdf_page_count(encrypted)
+        cases = (("remove", "1-3", "至少保留一頁"), ("remove", "4", "介於 1 和 3"),
+                 ("reorder", "1-2", "全部 3 頁"), ("reorder", "3-1,1", "只能出現一次"))
+        for action, spec, message in cases:
+            with self.subTest(action=action, spec=spec), self.assertRaisesRegex(ArchiveError, message):
+                write_pdf([source], self.folder, "output", page_action=action, page_spec=spec)
         self.assertFalse((self.folder / "output.pdf").exists())
 
 
