@@ -183,7 +183,7 @@ def discover(inputs, cancel=None):
     return Discovery(tuple(found), skipped)
 
 
-def _load(path, options):
+def _load(path, options, *, before_preview=None):
     options.validate()
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -210,7 +210,8 @@ def _load(path, options):
                         image = oriented.convert(mode)
                 else:
                     image = oriented.convert(mode)
-                image = image.copy()
+                if before_preview is not None:
+                    before_preview(image)
         except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
             raise ArchiveError("照片超過 6,000 萬像素，請先縮小後再轉換。") from exc
         except (Image.UnidentifiedImageError, OSError) as exc:
@@ -291,24 +292,37 @@ def _encode_to_target(image, encoder, kwargs, target, cancel):
 
 def preview(source, options, cancel=None):
     check_cancel(cancel)
-    image, kwargs, original_size = _load(source, options)
-    encoder = FORMATS[options.format][0]
-    with closing(image):
-        output_size = image.size
-        encoded = (_encode_to_target(image, encoder, kwargs, options.target_bytes, cancel)
-                   if options.target_bytes else _encode(image, encoder, kwargs, cancel))
-        with encoded:
-            output_bytes = encoded.tell()
-            encoded.seek(0)
-            with Image.open(encoded) as saved:
-                after = saved.convert("RGBA")
-                after.thumbnail((560, 360), Image.Resampling.LANCZOS)
-    # Read the source in display orientation, independently of the output resize.
-    with Image.open(source) as original:
-        before = ImageOps.exif_transpose(original).convert("RGBA")
-        before.thumbnail((560, 360), Image.Resampling.LANCZOS)
-    return Preview(before, after, original_size, output_size, Path(source).stat().st_size,
-                   output_bytes, options.target_bytes)
+    before = after = None
+
+    def take_original(image):
+        nonlocal before
+        check_cancel(cancel)
+        if image.width <= 560 and image.height <= 360:
+            before = image.convert("RGBA")
+        else:
+            with ImageOps.contain(image, (560, 360), Image.Resampling.LANCZOS) as thumbnail:
+                before = thumbnail.convert("RGBA")
+
+    try:
+        image, kwargs, original_size = _load(source, options, before_preview=take_original)
+        encoder = FORMATS[options.format][0]
+        with closing(image):
+            output_size = image.size
+            encoded = (_encode_to_target(image, encoder, kwargs, options.target_bytes, cancel)
+                       if options.target_bytes else _encode(image, encoder, kwargs, cancel))
+            with encoded:
+                output_bytes = encoded.tell()
+                encoded.seek(0)
+                with Image.open(encoded) as saved:
+                    after = saved.convert("RGBA")
+                    after.thumbnail((560, 360), Image.Resampling.LANCZOS)
+        return Preview(before, after, original_size, output_size, Path(source).stat().st_size,
+                       output_bytes, options.target_bytes)
+    except BaseException:
+        for thumbnail in (before, after):
+            if thumbnail is not None:
+                thumbnail.close()
+        raise
 
 
 def convert_batch(sources, output_dir, options=Options(), progress=None, item_callback=None, cancel=None):

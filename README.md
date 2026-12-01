@@ -1,6 +1,6 @@
 # Archive Studio 檔案工具
 
-Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次處理 ZIP／RAR／TAR、轉換照片或合併成 PDF，也可以將 MPG／MPEG 轉成 MP4。繁體中文介面，檔案均在本機處理。
+Windows 10 / 11 64 位元桌面程式。支援 ZIP／RAR／TAR、照片與影片轉檔，並可合併 PDF 或擷取指定頁面。繁體中文介面，檔案均在本機處理。
 
 [下載 Windows 可攜版](https://github.com/charlesjian95-source/archive-studio/releases/latest) · [原始碼](https://github.com/charlesjian95-source/archive-studio)
 
@@ -11,6 +11,16 @@ Windows 10 / 11 64 位元桌面程式。可以壓縮檔案、批次處理 ZIP／
 3. 要從開始功能表或檔案右鍵開啟，在新版視窗點「Windows 整合」一次，就會建立或更新捷徑。
 
 從原始碼下載的專案請依下方「從原始碼執行與打包」操作。本機最新建置路徑記錄在 `dist\latest.json`。
+
+## 1.9 PDF 合併、頁面擷取與預覽效能
+
+- **合併 PDF**。在首頁選「合併 PDF」，加入至少兩份 PDF，可用上移或下移調整順序。
+- **擷取 PDF 頁面**。選取一份 PDF，輸入例如 `2,4-6`，就能把第 2、4、5、6 頁另存成一份 PDF。
+- **照片預覽更快**。原圖與轉檔預覽共用同一次讀取和解碼。本機 2,400 萬像素 JPG 縮小預覽測試的中位數由約 1.07 秒降至 0.66 秒，實際時間視檔案與電腦而異。
+
+PDF 操作適用未加密文件及一般頁面內容。每次最多輸出 2,000 頁，原檔總大小上限為 512 MB。輸出 PDF 不含原文件的書籤、註解、互動表單或數位簽章。原始 PDF 保留。
+
+流程參考 [iLovePDF 的文件說明](https://www.ilovepdf.com/help/documentation)。PDF 頁面處理由 [pypdf](https://pypi.org/project/pypdf/) 提供。
 
 ## 1.8 工具首頁與操作流程
 
@@ -171,6 +181,7 @@ py -3.10 -m venv .venv
 .\.venv\Scripts\python.exe rar_ui_regression.py
 .\.venv\Scripts\python.exe photo_ui_regression.py
 .\.venv\Scripts\python.exe -m unittest -v test_video_engine
+.\.venv\Scripts\python.exe -m unittest -v test_pdf_tools
 ```
 
 打包 Windows 可攜版：

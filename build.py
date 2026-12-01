@@ -66,7 +66,8 @@ def main():
         if terms.exists():
             shutil.copyfile(terms, licenses / (name + "-license.terms"))
     for dist_name in ("pyinstaller", "pyinstaller-hooks-contrib", "altgraph",
-                      "packaging", "pefile", "pywin32-ctypes", "Pillow", "pi-heif", "rarfile", "pycryptodome"):
+                      "packaging", "pefile", "pywin32-ctypes", "Pillow", "pi-heif", "rarfile",
+                      "pycryptodome", "pypdf", "typing_extensions"):
         package = importlib.metadata.distribution(dist_name)
         for file in package.files or ():
             lower = str(file).lower()
@@ -94,6 +95,8 @@ def main():
         "Bundled codecs and their licenses: pi-heif/LICENSES_bundled.txt\n"
         "rarfile: https://github.com/markokr/rarfile/tree/v4.2\n"
         "PyCryptodome: https://github.com/Legrandin/pycryptodome\n"
+        "pypdf: https://github.com/py-pdf/pypdf\n"
+        "typing_extensions: https://github.com/python/typing_extensions\n"
         "UnRAR: https://www.rarlab.com/rar_add.htm (see UnRAR/provenance.json)\n", encoding="utf-8")
     (app / "加入右鍵選單.cmd").write_text('@echo off\r\n"%~dp0ArchiveStudio.exe" --register-shell\r\n', encoding="ascii")
     zip_path = dist / f"ArchiveStudio-{VERSION}-Windows-x64.zip"

@@ -16,6 +16,7 @@ from app_version import VERSION
 from archive_batch import BatchResult, run_batch
 import archive_engine as engine
 from photo_panel import PDF_FORMAT, PhotoPanel
+from pdf_workspace import PDF_MODES, PdfWorkspace
 import photo_engine as photos
 from tool_home import TOOLS, ToolHome
 import video_engine as video
@@ -28,6 +29,8 @@ MODES = {
     "convert": ("轉換格式", "保留壓縮包內的檔案結構，轉成另一種壓縮格式。", "開始轉換"),
     "photos": ("照片轉檔", "批次轉換、縮小照片，先預覽再輸出。", "開始照片轉檔"),
     "video": ("影片轉檔", "將 MPG 或 MPEG 影片轉成 MP4。", "轉成 MP4"),
+    "pdf_merge": ("合併 PDF", "", "合併 PDF"),
+    "pdf_extract": ("擷取 PDF 頁面", "", "擷取頁面"),
 }
 HOME = "home"
 NAV_LABELS = ("壓縮", "解壓縮", "格式互轉", "照片轉檔", "照片轉 PDF", "影片轉 MP4")
@@ -37,6 +40,8 @@ def infer_tool(values):
     if not values:
         return HOME
     paths = [Path(value) for value in values]
+    if all(path.is_file() and path.suffix.casefold() == ".pdf" for path in paths):
+        return "pdf_merge" if len(paths) > 1 else "pdf_extract"
     if all(path.is_file() and path.suffix.lower() in photos.EXTENSIONS for path in paths):
         return "photos"
     if all(path.is_file() and path.name.lower().endswith(engine.READ_SUFFIXES) for path in paths):
@@ -334,6 +339,7 @@ class ArchiveApp:
         self.archive_files = files_card
         self.archive_settings = settings_card
         self.photo_panel = PhotoPanel(self, body, persist=self.persist_preferences)
+        self.pdf_panel = PdfWorkspace(self, body)
         self.home = ToolHome(self, body)
 
     def adapt_layout(self, event=None):
@@ -371,7 +377,7 @@ class ArchiveApp:
     def switch_mode(self, mode):
         if self.busy:
             return
-        if self.mode in MODES and self.mode != "photos":
+        if self.mode in MODES and self.mode not in ("photos", *PDF_MODES):
             self.archive_options[self.mode] = (self.name.get(), self.output.get(), self.output_chosen,
                                                self.format.get(), self.level.get())
         self.mode = mode
@@ -379,7 +385,7 @@ class ArchiveApp:
         if mode == HOME:
             self.last_result = None
             for view in (self.nav_card, self.archive_files, self.archive_settings,
-                         self.photo_panel.frame, self.footer):
+                         self.photo_panel.frame, self.pdf_panel.frame, self.footer):
                 view.grid_remove()
             self.home.grid(row=2, column=0, rowspan=3, sticky="nsew")
             self.home.buttons["compress"].focus_set()
@@ -394,6 +400,19 @@ class ArchiveApp:
         self.progress["value"] = 100 if self.last_result else 0
         self.percent.configure(text="100%" if self.last_result else "0%")
         self.update_navigation()
+        if mode in PDF_MODES:
+            self.nav_card.grid_remove()
+            self.archive_files.grid_remove()
+            self.archive_settings.grid_remove()
+            self.photo_panel.frame.grid_remove()
+            self.pdf_panel.frame.grid(row=2, column=0, rowspan=2, sticky="nsew")
+            self.status.configure(text="準備就緒", fg=INK)
+            self.detail.configure(text="原始 PDF 會保留。")
+            self.pdf_panel.show()
+            if self.last_result:
+                self.show_single_summary(self.last_result)
+            return
+        self.pdf_panel.frame.grid_remove()
         if mode == "photos":
             self.archive_files.grid_remove()
             self.archive_settings.grid_remove()
@@ -460,7 +479,7 @@ class ArchiveApp:
 
 
     def refresh_format(self):
-        if self.mode == "photos":
+        if self.mode in ("photos", *PDF_MODES):
             return
         extracting = self.mode == "extract"
         video_mode = self.mode == "video"
@@ -510,6 +529,9 @@ class ArchiveApp:
             self.open_tool(infer_tool(paths))
         if self.mode == "photos":
             self.photo_panel.add_paths(paths)
+            return
+        if self.mode in PDF_MODES:
+            self.pdf_panel.add_paths(paths)
             return
         valid = []
         for value in paths:
@@ -572,6 +594,9 @@ class ArchiveApp:
         if self.mode == "photos":
             self.photo_panel.choose_files()
             return
+        if self.mode in PDF_MODES:
+            self.pdf_panel.choose_files()
+            return
         types = [("壓縮包（ZIP／RAR／TAR）", engine.ARCHIVE_FILTER), ("所有檔案", "*.*")]
         if self.mode == "compress":
             paths = filedialog.askopenfilenames(parent=self.root, title="加入要壓縮的檔案", initialdir=self.last_input_dir, filetypes=[("所有檔案", "*")])
@@ -633,6 +658,9 @@ class ArchiveApp:
         if self.mode == "photos":
             self.photo_panel.choose_output()
             return
+        if self.mode in PDF_MODES:
+            self.pdf_panel.choose_output()
+            return
         path = filedialog.askdirectory(parent=self.root, title="選擇輸出資料夾")
         if path:
             self.output.set(path)
@@ -651,6 +679,7 @@ class ArchiveApp:
         self.refresh_format()
         self.update_inspector_state()
         self.photo_panel.set_busy(value)
+        self.pdf_panel.update_controls()
         self.update_start_state()
 
     def inspector_path(self):
@@ -680,6 +709,8 @@ class ArchiveApp:
         if self.mode == "photos":
             available = bool(self.photo_panel.sources) and not self.photo_panel.loading
             self.photo_panel.update_action()
+        elif self.mode == "pdf_merge":
+            available = len(self.selections[self.mode]) >= 2
         elif self.mode == "video":
             available = available and self.video_tools is not None
             self.start_button.configure(text="轉檔中…" if self.busy else MODES["video"][2])
@@ -690,6 +721,11 @@ class ArchiveApp:
             return
         if self.mode == "photos":
             self.photo_panel.start()
+            return
+        if self.mode in PDF_MODES:
+            if (self.mode == "pdf_merge" and len(self.selections[self.mode]) >= 2
+                    or self.mode == "pdf_extract" and self.selections[self.mode]):
+                self.pdf_panel.start()
             return
         paths = self.selections[self.mode][:]
         if not paths:
@@ -796,7 +832,8 @@ class ArchiveApp:
             else:
                 fraction, current, done, total = data
                 title = "正在處理：" + self.short_label(current)
-                detail = readable_size(done) + " / " + readable_size(total)
+                detail = ("正在整理頁面及寫入輸出。" if self.mode in PDF_MODES
+                          else readable_size(done) + " / " + readable_size(total))
             self.progress["value"] = fraction * 100
             self.percent.configure(text=str(int(fraction * 100)) + "%")
             self.status.configure(text=title)
@@ -849,9 +886,10 @@ class ArchiveApp:
     def show_single_summary(self, data):
         self.progress["value"] = 100
         self.percent.configure(text="100%")
-        self.status.configure(text="完成！已處理 " + str(data.files) + " 個檔案", fg=SUCCESS)
+        summary = f"PDF 已完成 · {data.files} 頁" if self.mode in PDF_MODES else f"完成！已處理 {data.files} 個檔案"
+        self.status.configure(text=summary, fg=SUCCESS)
         info = readable_size(data.output_bytes) + " · %.1f 秒" % data.seconds
-        if self.mode != "extract" and data.original_bytes:
+        if self.mode not in ("extract", *PDF_MODES) and data.original_bytes:
             saving = (1 - data.output_bytes / data.original_bytes) * 100
             info += (" · 減少 %.1f%%" % saving if saving >= 0 else " · 此內容壓縮後未縮小")
         self.detail.configure(text=data.path.name + "   /   " + info)
@@ -879,10 +917,12 @@ class ArchiveApp:
         if self.busy and self.active_video_output and self.active_video_output.is_dir():
             has_output = True
         self.open_button.configure(state="normal" if has_output else "disabled")
-        if self.mode == "photos" or batch:
+        if self.mode == "photos" or batch or self.mode in PDF_MODES:
             self.result_button.pack(side="left", padx=(self.px(8), 0))
-            available = batch or self.photo_panel.result is not None
-            self.result_button.configure(text=self.photo_panel.result_action_label() if self.mode == "photos" else "查看結果",
+            available = (bool(result) if self.mode in PDF_MODES else batch or self.photo_panel.result is not None)
+            label = ("開啟 PDF" if self.mode in PDF_MODES else self.photo_panel.result_action_label()
+                     if self.mode == "photos" else "查看結果")
+            self.result_button.configure(text=label,
                                          state="normal" if available else "disabled")
         else:
             self.result_button.pack_forget()
@@ -890,6 +930,11 @@ class ArchiveApp:
     def show_results(self):
         if self.mode == "photos":
             self.photo_panel.show_results()
+        elif self.mode in PDF_MODES and self.last_result:
+            try:
+                os.startfile(str(self.last_result.path))
+            except OSError as exc:
+                messagebox.showerror("無法開啟 PDF", str(exc), parent=self.root)
         elif isinstance(self.last_result, BatchResult):
             from archive_batch_view import show_batch_results
             show_batch_results(self, self.last_result, source_label="影片" if self.mode == "video" else "壓縮包")
@@ -934,16 +979,21 @@ def parse_launch(arguments=None):
     group.add_argument("--convert", action="store_true")
     group.add_argument("--photos", action="store_true")
     group.add_argument("--video", action="store_true")
+    group.add_argument("--pdf-merge", action="store_true")
+    group.add_argument("--pdf-extract", action="store_true")
     parser.add_argument("--register-shell", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--diagnostic", metavar="REPORT")
     parser.add_argument("--diagnostic-run", action="store_true")
     parser.add_argument("--diagnostic-pdf", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--diagnostic-pages", help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(arguments)
     mode = next((name for name in MODES if getattr(args, name)), None) or infer_tool(args.paths)
     if args.diagnostic_pdf and not (args.diagnostic and args.diagnostic_run and mode == "photos"):
         parser.error("--diagnostic-pdf requires a photo run with --diagnostic and --diagnostic-run")
+    if args.diagnostic_pages is not None and not (args.diagnostic and args.diagnostic_run and mode == "pdf_extract"):
+        parser.error("--diagnostic-pages requires a PDF extraction diagnostic run")
     return args, (mode, args.paths)
 
 
@@ -968,6 +1018,13 @@ def main():
         return
     enable_dpi_awareness()
     root = tk.Tk()
+    if args.diagnostic:
+        root.withdraw()
+
+        def diagnostic_dialog(title, message, **_):
+            raise RuntimeError(f"{title}: {message}")
+
+        messagebox.showerror = messagebox.showinfo = diagnostic_dialog
     icon = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "assets" / "studio.ico"
     if icon.exists():
         root.iconbitmap(str(icon))
@@ -987,17 +1044,20 @@ def main():
                     from photo_panel import PDF_FORMAT
                     app.photo_panel.format.set(PDF_FORMAT)
                     app.photo_panel.refresh_options()
+            elif app.mode == "pdf_extract":
+                app.pdf_panel.pages.set(args.diagnostic_pages or "1")
             app.start()
             while app.busy and time.monotonic() < deadline:
                 root.update()
                 time.sleep(.01)
-        tree = app.photo_panel.tree if app.mode == "photos" else app.tree
+        tree = (app.photo_panel.tree if app.mode == "photos" else
+                app.pdf_panel.tree if app.mode in PDF_MODES else app.tree)
         import rarfile
         report = {"mode": app.mode, "paths": app.selections.get(app.mode, []),
                   "rows": [] if app.mode == HOME else [list(tree.item(i, "values")) for i in tree.get_children()],
-                  "home_tools": list(app.home.buttons) if app.home.winfo_ismapped() else [],
+                  "home_tools": list(app.home.buttons) if app.home.winfo_manager() == "grid" else [],
                   "window": [root.winfo_width(), root.winfo_height()], "scale": app.scale,
-                  "start_button_visible": bool(app.start_button.winfo_ismapped()),
+                  "start_button_visible": app.footer.winfo_manager() == "grid" and bool(app.start_button.winfo_manager()),
                   "result": str(app.last_result.path) if app.last_result else None,
                   "files": app.last_result.files if app.last_result else 0,
                   "failures": getattr(app.last_result, "failures", 0),

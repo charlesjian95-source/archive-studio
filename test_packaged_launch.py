@@ -41,8 +41,8 @@ completed = subprocess.run([exe, "--diagnostic", str(report)], timeout=20,
 assert completed.returncode == 0
 data = json.loads(report.read_text(encoding="utf-8"))
 assert data["mode"] == "home" and not data["start_button_visible"], data
-assert data["home_tools"] == ["compress", "extract", "convert", "photos", "pdf", "video"], data
-print("Packaged EXE: six-tool home on normal launch")
+assert data["home_tools"] == ["compress", "extract", "convert", "photos", "pdf", "video", "pdf_merge", "pdf_extract"], data
+print("Packaged EXE: eight-tool home on normal launch")
 
 report = folder / "photo-actual-conversion.json"
 completed = subprocess.run([exe, "--diagnostic", str(report), "--diagnostic-run", "--photos", "--", str(photo)],
@@ -80,6 +80,26 @@ pdf = Path(data["result"])
 assert pdf.suffix.lower() == ".pdf" and pdf.read_bytes().startswith(b"%PDF-")
 assert [row[0] for row in data["rows"]] == [wide.name, rotated.name, photo.name], data
 print("Packaged EXE: three mixed-format photos in one PDF")
+
+from pypdf import PdfReader, PdfWriter
+second = folder / "補充頁.pdf"
+pdf_writer = PdfWriter()
+pdf_writer.add_blank_page(200, 300)
+pdf_writer.write(second)
+merge_report = folder / "merged-pdf.json"
+subprocess.run([exe, "--diagnostic", str(merge_report), "--diagnostic-run", "--pdf-merge", "--",
+                str(pdf), str(second)], timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+merge_data = json.loads(merge_report.read_text(encoding="utf-8"))
+assert merge_data["mode"] == "pdf_merge" and merge_data["files"] == 4, merge_data
+extract_report = folder / "extracted-pdf.json"
+subprocess.run([exe, "--diagnostic", str(extract_report), "--diagnostic-run", "--diagnostic-pages", "4,2",
+                "--", merge_data["result"]], timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+extract_data = json.loads(extract_report.read_text(encoding="utf-8"))
+assert extract_data["mode"] == "pdf_extract" and extract_data["files"] == 2, extract_data
+with PdfReader(extract_data["result"]) as reader:
+    assert len(reader.pages) == 2 and float(reader.pages[0].mediabox.width) == 200
+    assert float(reader.pages[1].mediabox.width) > 590
+print("Packaged EXE: PDF merge and ordered page extraction")
 
 rar = folder / "中文 RAR 壓縮包.rar"
 rar.write_bytes((base / "testdata" / "rar" / "rar5-solid.rar").read_bytes())

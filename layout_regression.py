@@ -93,7 +93,7 @@ for scale in (1.0, 1.5, 2.0):
     root.update()
     assert app.home.winfo_ismapped() and not app.footer.winfo_ismapped()
     buttons = list(app.home.buttons.values())
-    assert len(buttons) == 6
+    assert len(buttons) == 8
     for button in buttons:
         assert button.winfo_ismapped() and button.winfo_width() >= button.winfo_reqwidth()
         assert button.winfo_rooty() + button.winfo_height() <= root.winfo_rooty() + root.winfo_height()
@@ -104,6 +104,13 @@ for scale in (1.0, 1.5, 2.0):
     app.home_button.invoke()
     app.home.buttons["photos"].invoke()
     assert not app.photo_panel.pdf_active()
+    app.home_button.invoke()
+    root.update()
+    app.home.buttons["pdf_extract"].invoke()
+    root.update()
+    assert app.mode == "pdf_extract", (scale, app.mode)
+    assert app.pdf_panel.frame.winfo_ismapped() and app.pdf_panel.page_entry.winfo_ismapped(), scale
+    assert app.start_button.instate(("disabled",))
     app.home_button.invoke()
     app.add_paths([str(movie)])
     assert app.mode == "video" and app.selections["video"] == [str(movie)]
