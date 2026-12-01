@@ -15,8 +15,10 @@ enable_dpi_awareness()
 root = tk.Tk()
 root.withdraw()
 app = ArchiveApp(root, persist_preferences=False)
-app.output_chosen = True
-app.output.set(str(output))
+def switch_test_mode(mode):
+    app.switch_mode(mode)
+    app.output_chosen = True
+    app.output.set(str(output))
 errors = []
 
 
@@ -30,17 +32,17 @@ def wait():
 
 try:
     with patch("archive_studio.messagebox.showerror", side_effect=lambda *a, **k: errors.append(a)):
-        app.switch_mode("extract")
+        switch_test_mode("extract")
         app.add_paths([str(fixtures / "rar5-solid.rar")])
         app.start()
         wait()
         assert app.last_result and app.last_result.files == 2
-        app.switch_mode("convert")
+        switch_test_mode("convert")
         app.add_paths([str(fixtures / "rar3-solid.rar")])
         app.start()
         wait()
         assert app.last_result and app.last_result.path.suffix == ".zip"
-        app.switch_mode("extract")
+        switch_test_mode("extract")
         for name in ("rar5-psw.rar", "rar5-hpsw.rar", "rar3-comment-hpsw.rar"):
             app.clear_list()
             app.add_paths([str(fixtures / name)])
