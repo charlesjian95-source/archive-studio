@@ -41,8 +41,9 @@ completed = subprocess.run([exe, "--diagnostic", str(report)], timeout=20,
 assert completed.returncode == 0
 data = json.loads(report.read_text(encoding="utf-8"))
 assert data["mode"] == "home" and not data["start_button_visible"], data
-assert data["home_tools"] == ["compress", "extract", "convert", "photos", "pdf", "video", "pdf_merge", "pdf_extract"], data
-print("Packaged EXE: eight-tool home on normal launch")
+assert data["home_tools"] == ["compress", "extract", "convert", "photos", "pdf", "video", "pdf_merge", "pdf_extract",
+                              "pdf_rotate"], data
+print("Packaged EXE: nine-tool home on normal launch")
 
 report = folder / "photo-actual-conversion.json"
 completed = subprocess.run([exe, "--diagnostic", str(report), "--diagnostic-run", "--photos", "--", str(photo)],
@@ -100,6 +101,16 @@ with PdfReader(extract_data["result"]) as reader:
     assert len(reader.pages) == 2 and float(reader.pages[0].mediabox.width) == 200
     assert float(reader.pages[1].mediabox.width) > 590
 print("Packaged EXE: PDF merge and ordered page extraction")
+
+rotation_report = folder / "rotated-pdf.json"
+subprocess.run([exe, "--diagnostic", str(rotation_report), "--diagnostic-drop", "--diagnostic-run", "--pdf-rotate",
+                "--diagnostic-rotation", "-90", "--diagnostic-pages", "2,4", "--", merge_data["result"]],
+               timeout=30, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+rotation_data = json.loads(rotation_report.read_text(encoding="utf-8"))
+assert rotation_data["mode"] == "pdf_rotate" and rotation_data["files"] == 4, rotation_data
+with PdfReader(rotation_data["result"]) as reader:
+    assert [page.rotation for page in reader.pages] == [0, 270, 0, 270]
+print("Packaged EXE: native PDF drop and rotation of selected pages")
 
 rar = folder / "中文 RAR 壓縮包.rar"
 rar.write_bytes((base / "testdata" / "rar" / "rar5-solid.rar").read_bytes())

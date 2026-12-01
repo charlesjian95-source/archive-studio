@@ -1,4 +1,4 @@
-"""PDF merge and page extraction workspace."""
+"""Workspace for merging, extracting and rotating PDF pages."""
 import os
 from pathlib import Path
 import threading
@@ -10,7 +10,13 @@ from pdf_tools import write_pdf
 from photo_pdf import pdf_filename
 from visual_theme import BG, INK, MUTED, ROW_ALT, Card
 
-PDF_MODES = ("pdf_merge", "pdf_extract")
+PDF_NOTES = {
+    "pdf_merge": "依清單順序將多份 PDF 合併成一份。",
+    "pdf_extract": "選一份 PDF，輸入頁碼，把指定頁面另存成一份 PDF。",
+    "pdf_rotate": "選擇旋轉方向，將整份文件另存為 PDF。",
+}
+PDF_MODES = tuple(PDF_NOTES)
+ROTATION_ANGLES = {"向右 90°": 90, "向左 90°": -90, "旋轉 180°": 180}
 
 
 class PdfWorkspace:
@@ -21,10 +27,11 @@ class PdfWorkspace:
         self.frame.columnconfigure(0, weight=1)
         self.frame.rowconfigure(0, weight=1)
         self.names = {mode: tk.StringVar(value=name) for mode, name in
-                      zip(PDF_MODES, ("合併結果", "擷取結果"))}
+                      zip(PDF_MODES, ("合併結果", "擷取結果", "旋轉結果"))}
         self.folders = {mode: tk.StringVar(value=str(Path.home() / "Downloads" / "PDF 結果"))
                         for mode in PDF_MODES}
-        self.pages = tk.StringVar()
+        self.pages = {mode: tk.StringVar() for mode in ("pdf_extract", "pdf_rotate")}
+        self.rotation = tk.StringVar(value=next(iter(ROTATION_ANGLES)))
         body = Card(self.frame, p)
         body.grid(row=0, column=0, sticky="nsew", pady=(0, p(10)))
         content = body.content
@@ -64,18 +71,22 @@ class PdfWorkspace:
         area.columnconfigure(1, weight=1)
         self.page_label = app.label(area, "頁碼", 13, MUTED)
         self.page_label.grid(row=0, column=0, padx=(content_pad, p(12)), sticky="w")
-        self.page_entry = ttk.Entry(area, textvariable=self.pages)
+        self.page_entry = ttk.Entry(area)
         self.page_entry.grid(row=0, column=1, sticky="ew", pady=p(3), padx=(0, p(10)))
         self.page_hint = app.label(area, "例如 2,4-6", 12, MUTED)
         self.page_hint.grid(row=0, column=2, sticky="w", padx=(0, content_pad))
-        app.label(area, "PDF 檔名", 13, MUTED).grid(row=1, column=0, padx=(content_pad, p(12)), sticky="w")
+        self.angle_label = app.label(area, "方向", 13, MUTED)
+        self.angle_label.grid(row=1, column=0, padx=(content_pad, p(12)), sticky="w")
+        self.angle = ttk.Combobox(area, textvariable=self.rotation, values=tuple(ROTATION_ANGLES), state="readonly")
+        self.angle.grid(row=1, column=1, sticky="ew", pady=p(3), padx=(0, p(10)))
+        app.label(area, "PDF 檔名", 13, MUTED).grid(row=2, column=0, padx=(content_pad, p(12)), sticky="w")
         self.name = ttk.Entry(area)
-        self.name.grid(row=1, column=1, columnspan=2, sticky="ew", pady=p(3), padx=(0, content_pad))
-        app.label(area, "儲存至", 13, MUTED).grid(row=2, column=0, padx=(content_pad, p(12)), sticky="w")
+        self.name.grid(row=2, column=1, columnspan=2, sticky="ew", pady=p(3), padx=(0, content_pad))
+        app.label(area, "儲存至", 13, MUTED).grid(row=3, column=0, padx=(content_pad, p(12)), sticky="w")
         self.folder = ttk.Entry(area)
-        self.folder.grid(row=2, column=1, sticky="ew", pady=p(3), padx=(0, p(10)))
+        self.folder.grid(row=3, column=1, sticky="ew", pady=p(3), padx=(0, p(10)))
         self.browse = ttk.Button(area, text="瀏覽…", command=self.choose_output)
-        self.browse.grid(row=2, column=2, sticky="ew", padx=(0, content_pad))
+        self.browse.grid(row=3, column=2, sticky="ew", padx=(0, content_pad))
 
     @property
     def merge(self):
@@ -85,19 +96,25 @@ class PdfWorkspace:
     def paths(self):
         return self.app.selections[self.app.mode]
 
-    def show(self):
-        self.title.configure(text="合併 PDF" if self.merge else "擷取 PDF 頁面")
-        self.note.configure(text="依清單順序將多份 PDF 合併成一份。" if self.merge else
-                            "選一份 PDF，輸入頁碼，把指定頁面另存成一份 PDF。")
+    def show(self, title):
+        mode = self.app.mode
+        rotate = mode == "pdf_rotate"
+        self.title.configure(text=title)
+        self.note.configure(text=PDF_NOTES[mode])
+        if not self.merge:
+            self.page_entry.configure(textvariable=self.pages[mode])
+        self.page_hint.configure(text="留白旋轉全部，或輸入 2,4-6" if rotate else "例如 2,4-6")
         for widget in (self.page_label, self.page_entry, self.page_hint):
             (widget.grid_remove if self.merge else widget.grid)()
+        for widget in (self.angle_label, self.angle):
+            (widget.grid if rotate else widget.grid_remove)()
         for widget in (self.up, self.down):
             if self.merge:
                 widget.pack(side="left", padx=(self.app.px(8), 0))
             else:
                 widget.pack_forget()
-        self.name.configure(textvariable=self.names[self.app.mode])
-        self.folder.configure(textvariable=self.folders[self.app.mode])
+        self.name.configure(textvariable=self.names[mode])
+        self.folder.configure(textvariable=self.folders[mode])
         self.refresh()
 
     def choose_files(self):
@@ -121,7 +138,7 @@ class PdfWorkspace:
             messagebox.showerror("請選取 PDF", "請確認選取的檔案是存在的 PDF。", parent=self.app.root)
             return
         if not self.merge and len(additions) != 1:
-            messagebox.showinfo("選取一份 PDF", "擷取頁面一次可處理一份 PDF。", parent=self.app.root)
+            messagebox.showinfo("選取一份 PDF", "此工具一次可處理一份 PDF。", parent=self.app.root)
             return
         if not self.paths and additions:
             self.folders[self.app.mode].set(str(additions[0].parent / "PDF 結果"))
@@ -134,8 +151,10 @@ class PdfWorkspace:
                     existing.add(key)
         else:
             self.paths[:] = [str(additions[0])]
-            self.names[self.app.mode].set(additions[0].stem + "－擷取")
-            self.pages.set("")
+            mode = self.app.mode
+            suffix = "－旋轉" if mode == "pdf_rotate" else "－擷取"
+            self.names[mode].set(additions[0].stem + suffix)
+            self.pages[mode].set("")
         self.refresh()
 
     def refresh(self, selected=None):
@@ -158,6 +177,7 @@ class PdfWorkspace:
         can_edit = not self.app.busy
         for widget in (self.add, self.browse, self.page_entry, self.name, self.folder):
             widget.configure(state="normal" if can_edit else "disabled")
+        self.angle.configure(state="readonly" if can_edit else "disabled")
         self.remove.configure(state="normal" if can_edit and index is not None else "disabled")
         for offset, button in ((-1, self.up), (1, self.down)):
             enabled = can_edit and self.merge and index is not None and 0 <= index+offset < len(self.paths)
@@ -181,11 +201,13 @@ class PdfWorkspace:
 
     def start(self):
         app = self.app
-        name = self.names[app.mode].get()
-        output = self.folders[app.mode].get().strip()
-        spec = None if self.merge else self.pages.get().strip()
+        mode = app.mode
+        name = self.names[mode].get()
+        output = self.folders[mode].get().strip()
+        spec = None if self.merge else self.pages[mode].get().strip()
+        rotation = ROTATION_ANGLES[self.rotation.get()] if mode == "pdf_rotate" else None
         paths = tuple(self.paths)
-        if not output or spec == "":
+        if not output or (mode == "pdf_extract" and not spec):
             messagebox.showinfo("檢查設定", "請填寫輸出位置與必要的頁碼。", parent=app.root)
             return
         try:
@@ -206,7 +228,8 @@ class PdfWorkspace:
             def progress(*values):
                 app.events.put(("progress", values))
             try:
-                result = write_pdf(paths, output, name, page_spec=spec, progress=progress, cancel=app.cancel)
+                result = write_pdf(paths, output, name, page_spec=spec or None, rotation=rotation,
+                                   progress=progress, cancel=app.cancel)
                 app.events.put(("done", result))
             except Cancelled as exc:
                 app.events.put(("cancelled", str(exc)))

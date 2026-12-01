@@ -16,7 +16,7 @@ from app_version import VERSION
 from archive_batch import BatchResult, run_batch
 import archive_engine as engine
 from photo_panel import PDF_FORMAT, PhotoPanel
-from pdf_workspace import PDF_MODES, PdfWorkspace
+from pdf_workspace import PDF_MODES, ROTATION_ANGLES, PdfWorkspace
 import photo_engine as photos
 from tool_home import TOOLS, ToolHome
 import video_engine as video
@@ -31,6 +31,7 @@ MODES = {
     "video": ("影片轉檔", "將 MPG 或 MPEG 影片轉成 MP4。", "轉成 MP4"),
     "pdf_merge": ("合併 PDF", "", "合併 PDF"),
     "pdf_extract": ("擷取 PDF 頁面", "", "擷取頁面"),
+    "pdf_rotate": ("旋轉 PDF 頁面", "", "旋轉 PDF"),
 }
 HOME = "home"
 NAV_LABELS = ("壓縮", "解壓縮", "格式互轉", "照片轉檔", "照片轉 PDF", "影片轉 MP4")
@@ -411,7 +412,7 @@ class ArchiveApp:
             self.pdf_panel.frame.grid(row=2, column=0, rowspan=2, sticky="nsew")
             self.status.configure(text="準備就緒", fg=INK)
             self.detail.configure(text="原始 PDF 會保留。")
-            self.pdf_panel.show()
+            self.pdf_panel.show(title)
             if self.last_result:
                 self.show_single_summary(self.last_result)
             return
@@ -726,8 +727,8 @@ class ArchiveApp:
             self.photo_panel.start()
             return
         if self.mode in PDF_MODES:
-            if (self.mode == "pdf_merge" and len(self.selections[self.mode]) >= 2
-                    or self.mode == "pdf_extract" and self.selections[self.mode]):
+            minimum = 2 if self.mode == "pdf_merge" else 1
+            if len(self.selections[self.mode]) >= minimum:
                 self.pdf_panel.start()
             return
         paths = self.selections[self.mode][:]
@@ -986,6 +987,7 @@ def parse_launch(arguments=None):
     group.add_argument("--video", action="store_true")
     group.add_argument("--pdf-merge", action="store_true")
     group.add_argument("--pdf-extract", action="store_true")
+    group.add_argument("--pdf-rotate", action="store_true")
     parser.add_argument("--register-shell", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--diagnostic", metavar="REPORT")
@@ -993,6 +995,7 @@ def parse_launch(arguments=None):
     parser.add_argument("--diagnostic-run", action="store_true")
     parser.add_argument("--diagnostic-pdf", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostic-pages", help=argparse.SUPPRESS)
+    parser.add_argument("--diagnostic-rotation", type=int, choices=ROTATION_ANGLES.values(), help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(arguments)
     explicit_mode = next((name for name in MODES if getattr(args, name)), None)
@@ -1001,8 +1004,12 @@ def parse_launch(arguments=None):
         parser.error("--diagnostic-drop requires --diagnostic and paths on Windows")
     if args.diagnostic_pdf and not (args.diagnostic and args.diagnostic_run and mode == "photos"):
         parser.error("--diagnostic-pdf requires a photo run with --diagnostic and --diagnostic-run")
-    if args.diagnostic_pages is not None and not (args.diagnostic and args.diagnostic_run and mode == "pdf_extract"):
-        parser.error("--diagnostic-pages requires a PDF extraction diagnostic run")
+    if args.diagnostic_pages is not None and not (
+        args.diagnostic and args.diagnostic_run and mode in ("pdf_extract", "pdf_rotate")
+    ):
+        parser.error("--diagnostic-pages requires a PDF extraction or rotation diagnostic run")
+    if args.diagnostic_rotation is not None and not (args.diagnostic and args.diagnostic_run and mode == "pdf_rotate"):
+        parser.error("--diagnostic-rotation requires a PDF rotation diagnostic run")
     if args.diagnostic_drop:
         return args, (explicit_mode or HOME, [])
     return args, (mode, args.paths)
@@ -1065,7 +1072,12 @@ def main():
                     app.photo_panel.format.set(PDF_FORMAT)
                     app.photo_panel.refresh_options()
             elif app.mode == "pdf_extract":
-                app.pdf_panel.pages.set(args.diagnostic_pages or "1")
+                app.pdf_panel.pages[app.mode].set(args.diagnostic_pages or "1")
+            elif app.mode == "pdf_rotate":
+                app.pdf_panel.pages[app.mode].set(args.diagnostic_pages or "")
+                if args.diagnostic_rotation is not None:
+                    label = next(key for key, angle in ROTATION_ANGLES.items() if angle == args.diagnostic_rotation)
+                    app.pdf_panel.rotation.set(label)
             app.start()
             while app.busy and time.monotonic() < deadline:
                 root.update()

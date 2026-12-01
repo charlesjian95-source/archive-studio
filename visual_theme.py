@@ -96,6 +96,9 @@ class Visuals:
             draw.line(box((14,3,14,8,19,8)), fill=color, width=line)
             draw.line(box((9,13,16,13)), fill=color, width=line)
             draw.line(box((9,17,14,17)), fill=color, width=line)
+        elif name == "pdf_rotate":
+            draw.arc(box((4,4,20,20)), start=25, end=323, fill=color, width=line)
+            draw.line(box((15,8,19,8,19,4)), fill=color, width=line, joint="curve")
         elif name == "home":
             draw.line(box((3,11,12,4,21,11)), fill=color, width=line, joint="curve")
             draw.line(box((6,10,6,20,10,20,10,14,14,14,14,20,18,20,18,10)),

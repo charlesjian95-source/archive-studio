@@ -14,6 +14,7 @@ TOOLS = (
     ("video", "影片轉 MP4", "將 MPG 或 MPEG 影片轉成 MP4，保留聲音。", "#f3ead8", "#7c581b"),
     ("pdf_merge", "合併 PDF", "將多份 PDF 依指定順序合成一份。", "#dceaf3", "#315d80"),
     ("pdf_extract", "擷取 PDF 頁面", "輸入頁碼，把需要的頁面另存成 PDF。", "#eadff0", "#74468c"),
+    ("pdf_rotate", "旋轉 PDF 頁面", "調整整份 PDF 或指定頁面的方向。", "#d9edec", "#206864"),
 )
 
 
@@ -29,7 +30,7 @@ class ToolHome(tk.Frame):
 
         heading = app.label(self.body, "選擇工具", 30, INK, True)
         heading.pack(anchor="w", pady=(p(8), p(6)))
-        app.label(self.body, "也可以把照片、影片或壓縮包直接拖到這裡開啟對應工具。", 13, MUTED).pack(
+        app.label(self.body, "也可以把檔案直接拖到這裡開啟對應工具。", 13, MUTED).pack(
             anchor="w", pady=(0, p(22)))
 
         grid = tk.Frame(self.body, bg=BG)

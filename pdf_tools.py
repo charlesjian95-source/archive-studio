@@ -1,4 +1,4 @@
-"""Page-only PDF operations. Sources stay intact and output is committed atomically."""
+"""PDF operations. Sources stay intact and output is committed atomically."""
 from pathlib import Path
 import re
 from time import monotonic
@@ -33,14 +33,19 @@ def selected_pages(spec, count):
     return selected.keys()
 
 
-def write_pdf(paths, output_dir, name, *, page_spec=None, progress=None, cancel=None):
+def write_pdf(paths, output_dir, name, *, page_spec=None, rotation=None, progress=None, cancel=None):
     from pypdf import PdfReader, PdfWriter
 
     check_cancel(cancel)
     sources = [Path(path) for path in paths]
-    if page_spec is None and not 2 <= len(sources) <= MAX_FILES:
+    if rotation is not None:
+        if type(rotation) is not int or rotation not in (90, 180, -90):
+            raise ArchiveError("請選擇向右 90 度、向左 90 度或旋轉 180 度。")
+        if len(sources) != 1:
+            raise ArchiveError("旋轉頁面時請選擇一份 PDF。")
+    elif page_spec is None and not 2 <= len(sources) <= MAX_FILES:
         raise ArchiveError(f"請選擇 2 至 {MAX_FILES} 份 PDF。")
-    if page_spec is not None and len(sources) != 1:
+    elif page_spec is not None and len(sources) != 1:
         raise ArchiveError("擷取頁面時請選擇一份 PDF。")
     filename = pdf_filename(name)
     started = monotonic()
@@ -68,15 +73,23 @@ def write_pdf(paths, output_dir, name, *, page_spec=None, progress=None, cancel=
                 if not count:
                     raise ArchiveError("此 PDF 沒有頁面。")
                 indices = range(count) if page_spec is None else selected_pages(page_spec, count)
-                if pages_written + len(indices) > MAX_PAGES:
+                output_count = count if rotation is not None else len(indices)
+                if pages_written + output_count > MAX_PAGES:
                     raise ArchiveError(f"每次最多輸出 {MAX_PAGES:,} 頁。")
+                if rotation is not None:
+                    check_cancel(cancel)
+                    writer.clone_document_from_reader(reader)
                 for offset, page in enumerate(indices, start=1):
                     check_cancel(cancel)
-                    writer.add_page(reader.pages[page], excluded_keys=("/Annots", "/AA", "/B"))
+                    if rotation is None:
+                        writer.add_page(reader.pages[page], excluded_keys=("/Annots", "/AA", "/B"))
+                    else:
+                        rotated_page = writer.pages[page]
+                        rotated_page.rotation += rotation
                     if offset % 8 == 0 or offset == len(indices):
                         emit(.95 * (index + offset / len(indices)) / len(sources),
                              source.name, offset, len(indices))
-                pages_written += len(indices)
+                pages_written += output_count
         except Cancelled:
             raise
         except Exception as exc:
