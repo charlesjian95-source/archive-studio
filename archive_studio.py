@@ -61,9 +61,7 @@ def readable_size(size):
 
 class WindowsDrop:
     """Use Windows shell file drops; no additional runtime dependency."""
-    def __init__(self, widget, on_drop):
-        self.widget = widget
-        self.on_drop = on_drop
+    def __init__(self, widget, events):
         self.hwnd = None
         if sys.platform != "win32":
             return
@@ -80,10 +78,12 @@ class WindowsDrop:
                                          wintypes.WPARAM, wintypes.LPARAM]
         user.CallWindowProcW.restype = pointer
         shell.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
+        shell.DragAcceptFiles.restype = None
         shell.DragQueryFileW.argtypes = [wintypes.HANDLE, wintypes.UINT,
                                         wintypes.LPWSTR, wintypes.UINT]
         shell.DragQueryFileW.restype = wintypes.UINT
         shell.DragFinish.argtypes = [wintypes.HANDLE]
+        shell.DragFinish.restype = None
         widget.update_idletasks()
         self.hwnd = user.GetAncestor(widget.winfo_id(), 2)
 
@@ -95,11 +95,14 @@ class WindowsDrop:
                     for index in range(count):
                         length = shell.DragQueryFileW(wparam, index, None, 0)
                         buffer = ctypes.create_unicode_buffer(length + 1)
-                        shell.DragQueryFileW(wparam, index, buffer, length + 1)
-                        paths.append(buffer.value)
+                        if shell.DragQueryFileW(wparam, index, buffer, length + 1):
+                            paths.append(buffer.value)
                 finally:
                     shell.DragFinish(wparam)
-                widget.after_idle(lambda: on_drop(paths))
+                # Tk can be dispatching the native message. Even scheduling work
+                # with after_idle here re-enters Tcl and can abort the process.
+                if paths:
+                    events.put(("drop_paths", paths))
                 return 0
             return user.CallWindowProcW(self.original, hwnd, message, wparam, lparam)
 
@@ -165,7 +168,7 @@ class ArchiveApp:
         self.poll_job = self.root.after(80, self.poll)
         self.drop = None
         try:
-            self.drop = WindowsDrop(root, self.add_paths)
+            self.drop = WindowsDrop(root, self.events)
         except (OSError, AttributeError):
             self.drop_hint.configure(text="點選「加入檔案」或「加入資料夾」開始")
         if launch:
@@ -808,7 +811,9 @@ class ArchiveApp:
                 event, data = self.events.get_nowait()
             except queue.Empty:
                 break
-            if event.startswith("photo_"):
+            if event == "drop_paths":
+                self.add_paths(data)
+            elif event.startswith("photo_"):
                 self.photo_panel.handle_event(event, data)
             elif event in ("progress", "batch_progress"):
                 latest = (event, data)
@@ -984,16 +989,22 @@ def parse_launch(arguments=None):
     parser.add_argument("--register-shell", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--diagnostic", metavar="REPORT")
+    parser.add_argument("--diagnostic-drop", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostic-run", action="store_true")
     parser.add_argument("--diagnostic-pdf", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostic-pages", help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(arguments)
-    mode = next((name for name in MODES if getattr(args, name)), None) or infer_tool(args.paths)
+    explicit_mode = next((name for name in MODES if getattr(args, name)), None)
+    mode = explicit_mode or infer_tool(args.paths)
+    if args.diagnostic_drop and not (args.diagnostic and args.paths and sys.platform == "win32"):
+        parser.error("--diagnostic-drop requires --diagnostic and paths on Windows")
     if args.diagnostic_pdf and not (args.diagnostic and args.diagnostic_run and mode == "photos"):
         parser.error("--diagnostic-pdf requires a photo run with --diagnostic and --diagnostic-run")
     if args.diagnostic_pages is not None and not (args.diagnostic and args.diagnostic_run and mode == "pdf_extract"):
         parser.error("--diagnostic-pages requires a PDF extraction diagnostic run")
+    if args.diagnostic_drop:
+        return args, (explicit_mode or HOME, [])
     return args, (mode, args.paths)
 
 
@@ -1032,7 +1043,16 @@ def main():
     if args.diagnostic:
         import json
         import time
-        root.update()
+        if args.diagnostic_drop:
+            from windows_drop_diagnostic import post_file_drop
+            if not app.drop or not app.drop.hwnd:
+                raise RuntimeError("Windows file drop target unavailable")
+            post_file_drop(app.drop.hwnd, args.paths)
+            # The crash occurred while Windows delivered the message to Tk's loop.
+            root.after(500, root.quit)
+            root.mainloop()
+        else:
+            root.update()
         deadline = time.monotonic() + 30
         while app.photo_panel.loading and time.monotonic() < deadline:
             root.update()

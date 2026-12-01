@@ -120,6 +120,26 @@ for mode, flags in (("extract", []), ("convert", ["--convert"])):
 
 broken_rar = folder / "不完整.rar"
 broken_rar.write_bytes(b"truncated")
+
+drop_cases = [
+    ("compress", [], [source, source / "作業.txt"]),
+    ("extract", ["--extract"], [rar, archive]),
+    ("photos", [], [wide, photo]),
+    ("pdf_merge", [], [pdf, second]),
+    ("pdf_extract", [], [second]),
+]
+for mode, flags, paths in drop_cases:
+    report = folder / ("native-drop-" + mode + ".json")
+    subprocess.run([exe, "--diagnostic", str(report), "--diagnostic-drop", *flags,
+                    "--", *map(str, paths)], check=True, timeout=20,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["mode"] == mode, data
+    assert data["paths"] == list(map(str, paths)), data
+    filename_column = 1 if mode.startswith("pdf_") else 0
+    assert [row[filename_column] for row in data["rows"]] == [path.name for path in paths], data
+print("Packaged EXE: native Windows drops added files and folders in five tool modes")
+
 for mode, flags in (("extract", ["--extract"]), ("convert", ["--convert"])):
     report = folder / ("batch-" + mode + ".json")
     completed = subprocess.run(
@@ -148,7 +168,7 @@ if video_tools:
     ], check=True, capture_output=True, timeout=20)
     report = folder / "video-to-mp4.json"
     completed = subprocess.run(
-        [exe, "--diagnostic", str(report), "--diagnostic-run", "--", str(sample)],
+        [exe, "--diagnostic", str(report), "--diagnostic-drop", "--diagnostic-run", "--", str(sample)],
         timeout=35, creationflags=subprocess.CREATE_NO_WINDOW,
     )
     assert completed.returncode == 0
@@ -161,4 +181,4 @@ if video_tools:
         timeout=15,
     ))
     assert [stream["codec_name"] for stream in streams["streams"]] == ["h264", "aac"], streams
-    print("Packaged EXE: MPG with audio -> H.264/AAC MP4")
+    print("Packaged EXE: native MPG drop with audio -> H.264/AAC MP4")
