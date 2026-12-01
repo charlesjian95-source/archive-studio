@@ -8,6 +8,7 @@ from unittest.mock import patch
 import uuid
 
 from archive_studio import ArchiveApp, enable_dpi_awareness
+from archive_batch import BatchProgress
 
 enable_dpi_awareness()
 base = Path(__file__).parent / ".test-runs" / ("layout-" + uuid.uuid4().hex[:8])
@@ -87,6 +88,25 @@ for scale in (1.0, 1.5, 2.0):
     check(root, app, "%s-video-without-ffmpeg" % scale)
     assert app.start_button.instate(("disabled",))
     assert app.format_combo.get() == "MP4"
+
+    app.home_button.invoke()
+    root.update()
+    assert app.home.winfo_ismapped() and not app.footer.winfo_ismapped()
+    buttons = list(app.home.buttons.values())
+    assert len(buttons) == 6
+    for button in buttons:
+        assert button.winfo_ismapped() and button.winfo_width() >= button.winfo_reqwidth()
+        assert button.winfo_rooty() + button.winfo_height() <= root.winfo_rooty() + root.winfo_height()
+    app.home.buttons["pdf"].invoke()
+    root.update()
+    assert app.photo_panel.pdf_active() and not app.home.winfo_ismapped()
+    assert app.start_button.cget("text") == "合併成 PDF"
+    app.home_button.invoke()
+    app.home.buttons["photos"].invoke()
+    assert not app.photo_panel.pdf_active()
+    app.home_button.invoke()
+    app.add_paths([str(movie)])
+    assert app.mode == "video" and app.selections["video"] == [str(movie)]
     app.close()
 
 # Missing paths must never disappear silently.
@@ -97,6 +117,29 @@ with patch("archive_studio.messagebox.showerror") as error:
     app.add_paths([str(base / "missing.txt")])
     error.assert_called_once()
 app.close()
+
+# The output folder becomes usable while a video job continues.
+root = tk.Tk()
+root.withdraw()
+app = ArchiveApp(root, launch=("video", [str(movie)]))
+app.active_video_output = base / "live-video-output"
+app.set_busy(True)
+assert app.home_button.instate(("disabled",)) and app.start_button.cget("text") == "轉檔中…"
+app.update_result_buttons()
+assert app.open_button.instate(("disabled",))
+app.active_video_output.mkdir()
+app.events.put(("batch_progress", BatchProgress(.35, 2, 4, movie)))
+root.after_cancel(app.poll_job)
+app.poll()
+assert app.open_button.instate(("!disabled",))
+assert "第 2 / 4 部" in app.status.cget("text")
+with patch("archive_studio.os.startfile") as open_folder:
+    app.open_button.invoke()
+    open_folder.assert_called_once_with(str(app.active_video_output))
+app.active_video_output = None
+app.set_busy(False)
+app.close()
+
 (base / "layout-report.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
 print(json.dumps(reports, indent=2))
 print("DPI layouts, toolbar overlap, maximized expansion, and path import: OK")

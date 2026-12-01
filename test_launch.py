@@ -12,8 +12,8 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(mode, expected)
             self.assertEqual(paths, [path])
 
-    def test_no_arguments_is_empty_compress(self):
-        self.assertEqual(parse_launch([])[1], ("compress", []))
+    def test_no_arguments_opens_tool_home(self):
+        self.assertEqual(parse_launch([])[1], ("home", []))
 
     def test_rar_launch_and_right_click(self):
         path = Path(__file__).parent / "testdata" / "rar" / "rar5-solid.rar"

@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from visual_theme import Card, MUTED, ACCENT, STAGE, DANGER, EMPTY_INK, ROW_ALT, SUCCESS, WARNING
+from visual_theme import Card, MUTED, ACCENT, STAGE, DANGER, ROW_ALT, SUCCESS, WARNING
 import photo_engine as photos
 
 
@@ -59,12 +59,13 @@ def build_workspace(self):
     self.tree.bind("<Control-a>",self.select_all)
     self.tree.bind("<Alt-Up>", lambda event: self.move_selected(-1))
     self.tree.bind("<Alt-Down>", lambda event: self.move_selected(1))
-    self.empty = tk.Label(queue_frame,text="拖入照片，開始轉檔\n或使用上方按鈕加入",image=app.visuals.icon("photos",38,EMPTY_INK),
-        compound="top",bg=queue_frame.cget("bg"),fg=MUTED,font=app.font(13),justify="center",pady=p(7))
+    self.empty = ttk.Button(queue_frame, text="選取照片", style="Primary.TButton",
+        image=app.visuals.icon("add", 17, "white"), compound="left", command=self.choose_files)
     self.empty.place(relx=.5,rely=.6,anchor="center")
-    def size_empty(event=None):
-        self.empty.configure(image="" if queue_frame.winfo_height()<p(150) else app.visuals.icon("photos",38,EMPTY_INK))
-    queue_frame.bind("<Configure>",size_empty)
+    def size_empty(event):
+        self.empty.configure(style="Small.TButton" if event.height < p(88) else "Primary.TButton",
+                             compound="none" if event.height < p(88) else "left")
+    queue_frame.bind("<Configure>", size_empty)
     self.queue_footer = tk.Frame(queue, bg=queue.cget("bg"))
     self.queue_footer.grid(row=3,column=0,sticky="ew",padx=p(10),pady=(p(7),p(5)))
     self.count = self.label(self.queue_footer,"尚未加入照片",11,color=MUTED)

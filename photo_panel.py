@@ -81,6 +81,7 @@ class PhotoPanel:
         self.output = tk.StringVar(value=str(Path.home() / "Pictures" / "轉檔結果"))
         self.preview_choice = tk.StringVar(value="after")
         self._load_preferences()
+        self.last_image_format = self.format.get() if self.format.get() != PDF_FORMAT else "JPG"
         self.frame = tk.Frame(parent, bg=parent.cget("bg"))
         self.build()
         self.target_kb.trace_add("write", lambda *_: self.schedule_preview())
@@ -240,6 +241,10 @@ class PhotoPanel:
         if mark_custom:
             self.preset.set("自訂")
         pdf = self.pdf_active()
+        if not pdf:
+            self.last_image_format = self.format.get()
+        if getattr(self.app, "photo_panel", None) is self:
+            self.app.update_navigation()
         if self.preview_is_pdf != pdf:
             self.preview_is_pdf = pdf
             self.clear_preview()

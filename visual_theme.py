@@ -50,17 +50,21 @@ class Visuals:
         self.app, self.root, self.px = app, app.root, app.px
         self.images = {}
 
-    def icon(self, name, size=20, color=ACCENT):
-        key = (name, size, color)
+    def icon(self, name, size=20, color=ACCENT, badge=None):
+        key = (name, size, color, badge)
         if key in self.images:
             return self.images[key]
         side = self.px(size)
         factor = 3
         image = Image.new("RGBA", (side*factor, side*factor))
         draw = ImageDraw.Draw(image)
-        u = side*factor/24
-        def box(points): return tuple(round(v*u) for v in points)
+        u = side*factor/(32 if badge else 24)
+        inset = 4*u if badge else 0
+        def box(points): return tuple(round(v*u + inset) for v in points)
         line = max(2, round(1.6*u))
+        if badge:
+            draw.rounded_rectangle((0, 0, side*factor - 1, side*factor - 1),
+                                   radius=round(7*u), fill=badge)
         if name == "brand":
             draw.rounded_rectangle(box((0,0,24,24)), radius=round(6*u), fill=ACCENT)
             draw.rounded_rectangle(box((6,5,18,20)), radius=round(2*u), outline="white", width=line)
@@ -87,6 +91,15 @@ class Visuals:
         elif name == "video":
             draw.rounded_rectangle(box((3,5,21,19)), radius=round(3*u), outline=color, width=line)
             draw.polygon([box((10,8)), box((16,12)), box((10,16))], fill=color)
+        elif name == "pdf":
+            draw.line(box((6,3,15,3,19,7,19,21,6,21,6,3)), fill=color, width=line, joint="curve")
+            draw.line(box((14,3,14,8,19,8)), fill=color, width=line)
+            draw.line(box((9,13,16,13)), fill=color, width=line)
+            draw.line(box((9,17,14,17)), fill=color, width=line)
+        elif name == "home":
+            draw.line(box((3,11,12,4,21,11)), fill=color, width=line, joint="curve")
+            draw.line(box((6,10,6,20,10,20,10,14,14,14,14,20,18,20,18,10)),
+                      fill=color, width=line, joint="curve")
         elif name == "folder":
             draw.line(box((3,8,3,5,10,5,13,8,21,8,21,20,3,20,3,8,21,8)), fill=color, width=line, joint="curve")
         elif name == "add":
@@ -140,6 +153,8 @@ class Visuals:
             style.map(name,foreground=[("disabled",DISABLED)])
 
         skin("TButton","white",STAGE,INK,LINE)
+        skin("Tool.TButton","white",STAGE,INK,padding=(10,10))
+        style.configure("Tool.TButton", font=app.font(17, True), anchor="w")
         skin("Primary.TButton",ACCENT,ACCENT_DARK,"white",padding=(23,11))
         style.configure("Primary.TButton",font=app.font(14,True))
         skin("Secondary.TButton",SOFT,"#cde6df",ACCENT,padding=(12,8))
@@ -150,8 +165,8 @@ class Visuals:
         style.configure("Ghost.TButton",background=BG)
         style.configure("Primary.TButton",background=BG)
         skin("Small.TButton","white",SOFT,ACCENT,LINE,padding=(9,5))
-        skin("Mode.TButton",NAV,STAGE,MUTED,padding=(12,9),disabled=NAV)
-        skin("Selected.Mode.TButton","white","white",ACCENT,"#a9cfc3",padding=(12,9))
+        skin("Mode.TButton",NAV,STAGE,MUTED,padding=(4,9),disabled=NAV)
+        skin("Selected.Mode.TButton","white","white",ACCENT,"#a9cfc3",padding=(4,9))
         style.configure("Selected.Mode.TButton",font=app.font(13,True))
         style.configure("Mode.TButton",background=NAV)
         style.configure("Selected.Mode.TButton",background=NAV)

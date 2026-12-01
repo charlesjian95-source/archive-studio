@@ -35,6 +35,15 @@ for index, (mode, flags, path) in enumerate(cases):
     assert data["start_button_visible"], data
     print("Packaged EXE:", mode, "imported", path.name, "scale", data["scale"])
 print("Packaged Unicode and spaced-path launch checks: OK")
+report = folder / "tool-home.json"
+completed = subprocess.run([exe, "--diagnostic", str(report)], timeout=20,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+assert completed.returncode == 0
+data = json.loads(report.read_text(encoding="utf-8"))
+assert data["mode"] == "home" and not data["start_button_visible"], data
+assert data["home_tools"] == ["compress", "extract", "convert", "photos", "pdf", "video"], data
+print("Packaged EXE: six-tool home on normal launch")
+
 report = folder / "photo-actual-conversion.json"
 completed = subprocess.run([exe, "--diagnostic", str(report), "--diagnostic-run", "--photos", "--", str(photo)],
                            timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
